@@ -18,12 +18,12 @@ CONFIG_DIR = ROOT / "config"
 class WorkbenchImportConfig:
     recursive: bool = True
     max_nesting_depth: int = 10
-    max_file_size: int = 50 * 1024 * 1024
-    max_total_size: int = 500 * 1024 * 1024
+    max_file_size: int = 100 * 1024 * 1024
+    max_total_size: int = 4 * 1024 * 1024 * 1024
     max_compression_ratio: float = 100.0
-    max_file_size_mb: int = 50
-    max_batch_size_mb: int = 500
-    max_files_per_batch: int = 2000
+    max_file_size_mb: int = 100
+    max_batch_size_mb: int = 2048
+    max_files_per_batch: int = 10000
 
     def to_dict(self) -> Dict[str, Any]:
         return {

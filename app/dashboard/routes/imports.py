@@ -33,7 +33,7 @@ from ..queries import get_workflow_counts
 from ..security_utils import verify_csrf
 
 router = APIRouter()
-MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 READ_CHUNK_BYTES = 1024 * 1024
 ALLOWED_SUFFIXES = {".zip", ".eml"}
 
@@ -45,6 +45,12 @@ def _source_type(uploads: List[UploadSource]) -> str:
 def _import_context(request: Request, result=None, error: str = "",
                     auto_start_notice: str = "", selected_profile: str = "") -> dict:
     db_path = request.app.state.db_path
+    staging_root = Path(getattr(request.app.state, "import_staging_root", DEFAULT_STAGING_ROOT))
+    service = ImportService(staging_root=staging_root, db_path=db_path)
+    configured_batch_limit = int(service.max_upload_size or 0)
+    effective_upload_bytes = configured_batch_limit
+    if MAX_UPLOAD_BYTES and configured_batch_limit and int(MAX_UPLOAD_BYTES) < configured_batch_limit:
+        effective_upload_bytes = int(MAX_UPLOAD_BYTES)
     profiles = load_llm_profiles(db_path=db_path)
     statuses = {pid: profile_status(pid, db_path=db_path) for pid in profiles}
     with connect_dashboard(db_path) as conn:
@@ -65,6 +71,10 @@ def _import_context(request: Request, result=None, error: str = "",
         "current_profile": current,
         "ready_batches": ready_batches,
         "active_job": active_job,
+        "max_upload_mb": max(1, round(effective_upload_bytes / (1024 * 1024))) if effective_upload_bytes else 0,
+        "max_total_mb": max(1, round(int(service.max_total_size or 0) / (1024 * 1024))) if service.max_total_size else 0,
+        "max_file_mb": max(1, round(int(service.max_file_size or 0) / (1024 * 1024))) if service.max_file_size else 0,
+        "max_files_per_batch": int(service.max_files_per_batch or 0),
     }
 
 

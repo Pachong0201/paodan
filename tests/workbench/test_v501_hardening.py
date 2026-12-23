@@ -397,3 +397,21 @@ def test_manifest_does_not_store_upload_temp_absolute_path(tmp_path):
     assert "staged_path" not in manifest
     assert "_uploads" not in manifest
     assert str(tmp_path) not in manifest
+
+
+def test_default_limits_support_1gb_zip(tmp_path):
+    from app.workbench.config import load_workbench_config
+
+    cfg = load_workbench_config()
+    assert cfg.max_batch_size_mb >= 2048
+    assert cfg.max_total_size >= 4 * 1024 * 1024 * 1024
+    assert cfg.max_file_size >= 100 * 1024 * 1024
+    assert cfg.max_files_per_batch >= 10000
+    assert imports_route.MAX_UPLOAD_BYTES >= 2 * 1024 * 1024 * 1024
+
+    app, _ = _app(tmp_path)
+    client = TestClient(app)
+    html = client.get("/import").text
+    assert "2048 MB" in html
+    assert "4096 MB" in html
+

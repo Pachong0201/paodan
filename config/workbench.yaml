@@ -4,9 +4,9 @@ workbench:
     # 默认开启递归；真实邮件 ZIP 常有多层目录结构。
     recursive: true
     max_nesting_depth: 10
-    max_file_size: 52428800        # 50 MB per EML
-    max_total_size: 524288000      # 500 MB total uncompressed
+    max_file_size: 104857600       # 100 MB per EML
+    max_total_size: 4294967296     # 4 GB total uncompressed
     max_compression_ratio: 100.0
-    max_file_size_mb: 50
-    max_batch_size_mb: 500
-    max_files_per_batch: 2000
+    max_file_size_mb: 100
+    max_batch_size_mb: 2048        # 2 GB per upload request
+    max_files_per_batch: 10000

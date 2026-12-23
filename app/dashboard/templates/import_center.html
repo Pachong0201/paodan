@@ -26,7 +26,7 @@
 
     <label class="dropzone" id="import-dropzone" for="import-files-input">
       <div class="dropzone-title">拖拽邮件压缩包到此处，或点击选择文件</div>
-      <div class="dropzone-sub">可一次上传多个 .zip 或 .eml 文件，系统会自动跳过重复邮件</div>
+      <div class="dropzone-sub">可一次上传多个 .zip 或 .eml 文件，系统会自动跳过重复邮件；单次上传上限 {{ max_upload_mb }} MB（解压后 {{ max_total_mb }} MB / 单封邮件 {{ max_file_mb }} MB / 最多 {{ max_files_per_batch }} 封）</div>
       <input
         id="import-files-input"
         type="file"
