@@ -1,8 +1,23 @@
-<div class="stats-grid">
-  <div class="stat-card"><div class="num">{{ stats.today_total }}</div><div>今日處理郵件</div></div>
-  <div class="stat-card"><div class="num">{{ stats.today_sa }}</div><div>今日 S/A</div></div>
-  <div class="stat-card"><div class="num">{{ stats.today_governance }}</div><div>今日 Governance</div></div>
-  <div class="stat-card"><div class="num">{{ stats.pending_review }}</div><div>待人工審核</div></div>
-  <div class="stat-card"><div class="num">{{ stats.recent7_total }}</div><div>近7日處理</div></div>
-  <div class="stat-card"><div class="num">{{ stats.recent7_sab }}</div><div>近7日 S/A/B</div></div>
+<div class="metrics-row">
+  <a class="metric-card" href="/import">
+    <span class="metric-label">待评分邮件</span>
+    <span class="metric-num">{{ workflow_counts.get('ready_import_files', 0) if workflow_counts is defined else 0 }}</span>
+    <span class="metric-sub">今日已处理 {{ stats.today_total }} 封</span>
+  </a>
+  <a class="metric-card" href="/leads">
+    <span class="metric-label">待人工复核（S/A/B）</span>
+    {% set pr = workflow_counts.get('pending_review', stats.pending_review) if workflow_counts is defined else stats.pending_review %}
+    <span class="metric-num {% if pr > 0 %}is-accent{% endif %}">{{ pr }}</span>
+    <span class="metric-sub">今日 S/A 高优 {{ stats.today_sa }} 封</span>
+  </a>
+  <a class="metric-card" href="/disclosure">
+    <span class="metric-label">待查公开性</span>
+    <span class="metric-num">{{ workflow_counts.get('pending_disclosure', 0) if workflow_counts is defined else 0 }}</span>
+    <span class="metric-sub">复核通过共 {{ workflow_counts.get('approved_total', 0) if workflow_counts is defined else 0 }} 封</span>
+  </a>
+  <a class="metric-card" href="/export">
+    <span class="metric-label">可导出精选邮件</span>
+    <span class="metric-num is-ok">{{ workflow_counts.get('ready_export', 0) if workflow_counts is defined else 0 }}</span>
+    <span class="metric-sub">近 7 日 S/A/B 共 {{ stats.recent7_sab }} 封</span>
+  </a>
 </div>

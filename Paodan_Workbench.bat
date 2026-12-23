@@ -1,9 +1,5 @@
 @echo off
 chcp 65001 >nul
+setlocal
 cd /d "%~dp0"
-python scripts\open_workbench.py
-if errorlevel 1 (
-  echo.
-  echo 启动失败，请确认已安装 Python 和依赖。
-  pause
-)
+call "%~dp0open_workbench.bat"

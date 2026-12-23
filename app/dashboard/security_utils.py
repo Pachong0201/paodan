@@ -58,8 +58,10 @@ def _is_allowed_origin(request: Request, origin: str) -> bool:
 
 def _log_invalid_origin(origin: str, host: str) -> None:
     try:
-        root = Path(__file__).resolve().parents[2]
-        with (root / "logs" / "csrf_invalid_origin.log").open("a", encoding="utf-8") as f:
+        from ..paths import user_data_root
+        log_path = user_data_root() / "logs" / "csrf_invalid_origin.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as f:
             f.write(f"origin={origin!r} host={host!r}\n")
     except Exception:
         pass

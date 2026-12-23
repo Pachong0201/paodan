@@ -117,8 +117,13 @@ class GovernanceComplaintScorer:
         loss_terms = (enhance.get("LOSS") or [])
         if loss_terms:
             loss = 7.0 + min(5.0, len(loss_terms) * 1.5)
-        if MONEY_RE.search(text_norm) or "4.8万" in text_norm or "追回" in text_norm or "损失" in text_norm:
+        has_loss_context = any(k in text_norm for k in (
+            "损失", "追缴", "追回", "返还", "缴回", "赔付", "扣款", "罚单", "罚款", "诈骗", "被骗", "转走", "欠薪"
+        ))
+        if (MONEY_RE.search(text_norm) or "4.8万" in text_norm) and has_loss_context:
             loss = max(loss, 9.0)
+        elif any(k in text_norm for k in ("追回", "追缴", "损失")):
+            loss = max(loss, 8.0)
         if any(k in text_norm for k in ["设备损坏", "设备坏掉", "电器烧坏", "无法上班", "无法营业", "辞职", "请假"]):
             loss = max(loss, 8.0)
         if "钱都被转走" in text_norm or "诈骗款" in text_norm:
@@ -281,11 +286,13 @@ class GovernanceComplaintScorer:
             total = min(total, 55.0)
             if len(gm) <= 1 and not ge and grp < 7:
                 total = min(total, 38.0)
-        # 单一个案无群体无长期无损失：压到 B/C
+        # 单一个案无群体无长期无损失：压到 C（无强证据时最高 55）
         if grp < 7 and dur < 6 and loss < 7 and fail < 6:
-            # T02/T04/T09 类
-            if total > 68:
-                total = 68.0 if (ge or gh) else min(total, 55.0)
+            if total > 55:
+                total = 62.0 if (ge and gh) else 55.0
+        # 纯政策批评（G12）无具体证据、无附件、无明确群体影响：压在 C 级（最高 55）
+        if "G12" in cats and not ge and not has_attachment and grp < 9:
+            total = min(total, 55.0)
         # T06 医疗合理：GN02 已在 negatives cap，此处再保险
         if any(k in text_norm for k in ["检伤", "重症优先", "病情较轻"]) and "急诊" in text_norm:
             # 若仅等4小时轻症，不得高分

@@ -50,7 +50,8 @@ def load_unified_thresholds(config_path: Optional[Path | str] = None) -> Dict[st
     cfg = dict(DEFAULT_THRESHOLDS)
     path = Path(config_path) if config_path else Path("config/news_signal/unified_signals.yaml")
     if not path.is_absolute():
-        path = Path(__file__).resolve().parents[2] / path
+        from ..paths import bundle_root
+        path = bundle_root() / path
     if path.exists():
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}

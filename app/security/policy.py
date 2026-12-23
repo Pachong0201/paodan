@@ -127,7 +127,8 @@ def load_security_policy(config_dir: Optional[Path | str] = None,
     if config_file is not None:
         candidates = [Path(config_file)]
     else:
-        base = Path(config_dir) if config_dir else Path(__file__).resolve().parents[2] / "config"
+        from ..paths import bundle_root
+        base = Path(config_dir) if config_dir else bundle_root() / "config"
         candidates = [base / "security.yaml"]
         if base.name == "news_signal":
             candidates.append(base.parent / "security.yaml")

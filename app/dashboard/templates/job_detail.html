@@ -1,27 +1,93 @@
 {% extends "base.html" %}
-{% block title %}{{ job.job_id }} | Paodan{% endblock %}
+{% block title %}评分任务 {{ job.job_id }} | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<h2>任务 {{ job.job_id }}</h2>
-<section class="card">
-<dl>
-  <dt>Import</dt><dd>{{ job.import_id }}</dd>
-  <dt>Status</dt><dd><span class="badge job-status-{{ job.status|lower }}">{{ job.status }}</span></dd>
-  <dt>Profile</dt><dd>{{ job.llm_profile_id }} / {{ job.llm_mode }} / {{ job.llm_model }}</dd>
-  <dt>进度</dt><dd>{{ job.processed_count }} / {{ job.total_count }}</dd>
-  <dt>成功/失败/重复</dt><dd>{{ job.success_count }} / {{ job.failed_count }} / {{ job.duplicate_count }}</dd>
-  <dt>S/A/B/C/D</dt><dd>{{ job.s_count }} / {{ job.a_count }} / {{ job.b_count }} / {{ job.c_count }} / {{ job.d_count }}</dd>
-  <dt>创建时间</dt><dd>{{ job.created_at }}</dd>
-  <dt>开始时间</dt><dd>{{ job.started_at or '—' }}</dd>
-  <dt>结束时间</dt><dd>{{ job.finished_at or '—' }}</dd>
-  <dt>错误摘要</dt><dd>{{ job.last_error or '—' }}</dd>
-</dl>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 2 步 · 任务详情</div>
+    <h1>任务 {{ job.job_id }}</h1>
+    <p class="page-desc">批次：{{ job.import_id }} · 评分引擎：{{ job.llm_profile_id }}{% if job.llm_model %}（{{ job.llm_model }}）{% endif %}</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/jobs">← 返回评分中心</a>
+    {% if job.status == 'COMPLETED' %}
+    <a class="btn-primary btn-lg" href="/leads">前往第 3 步：人工复核高价值邮件 →</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if job.status in ('PENDING', 'RUNNING', 'CANCEL_REQUESTED') %}
+<section class="job-progress" data-job-id="{{ job.job_id }}">
+  <div class="progress-head">
+    <div>
+      <span class="badge job-status-{{ job.status|lower }}">{{ job.status }}</span>
+      <strong>正在自动筛选与评分，请稍候…（页面完成后会自动刷新）</strong>
+    </div>
+    <form method="post" action="/jobs/{{ job.job_id }}/cancel" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn-ghost-danger btn-sm">停止任务</button>
+    </form>
+  </div>
+  <div class="progress-line"><span data-field="processed">{{ job.processed_count }}</span> / <span data-field="total">{{ job.total_count }}</span></div>
+  <div class="progress-bar"><div class="progress-fill" data-field="bar"></div></div>
+  <div class="job-counts">
+    <span>S 级 <strong data-field="s">{{ job.s_count }}</strong></span>
+    <span>A 级 <strong data-field="a">{{ job.a_count }}</strong></span>
+    <span>B 级 <strong data-field="b">{{ job.b_count }}</strong></span>
+    <span>失败 <strong data-field="failed">{{ job.failed_count }}</strong></span>
+    <span>当前文件：<span data-field="filename">{{ job.current_filename or '准备中…' }}</span></span>
+  </div>
 </section>
-<table class="data-table">
-<thead><tr><th>File</th><th>Status</th><th>Priority</th><th>Score</th><th>Error</th></tr></thead>
-<tbody>
-{% for it in items %}
-<tr><td>{{ it.filename }}</td><td>{{ it.status }}</td><td>{{ it.priority }}</td><td>{{ it.final_score }}</td><td>{{ it.error_code }}</td></tr>
-{% endfor %}
-</tbody>
-</table>
+{% elif job.status == 'COMPLETED' %}
+<div class="notice ok">
+  本批次评分已完成！共筛出 <strong>S 级 {{ job.s_count }} 封、A 级 {{ job.a_count }} 封、B 级 {{ job.b_count }} 封</strong>，低价值 C/D 级共 {{ job.c_count + job.d_count }} 封已自动沉底。请点击右上角按钮进入人工复核。
+</div>
+{% elif job.last_error %}
+<div class="import-error">任务状态：{{ job.status }} · 错误摘要：{{ job.last_error }}</div>
+{% endif %}
+
+<div class="metrics-row">
+  <div class="metric-card">
+    <span class="metric-label">进度</span>
+    <span class="metric-num">{{ job.processed_count }}/{{ job.total_count }}</span>
+    <span class="metric-sub">成功 {{ job.success_count }} · 重复 {{ job.duplicate_count }} · 失败 {{ job.failed_count }}</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">S 级重大线索</span>
+    <span class="metric-num is-accent">{{ job.s_count }}</span>
+    <span class="metric-sub">建议立即核查</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">A / B 级候选</span>
+    <span class="metric-num is-ok">{{ job.a_count + job.b_count }}</span>
+    <span class="metric-sub">A 级 {{ job.a_count }} · B 级 {{ job.b_count }}</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">C / D 级过滤沉底</span>
+    <span class="metric-num">{{ job.c_count + job.d_count }}</span>
+    <span class="metric-sub">C 级 {{ job.c_count }} · D 级 {{ job.d_count }}</span>
+  </div>
+</div>
+
+<section class="panel">
+  <h2>逐封评分明细</h2>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>文件名</th><th>状态</th><th>级别</th><th>分数</th><th>备注/错误</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for it in items %}
+        <tr>
+          <td>{{ it.filename }}</td>
+          <td><span class="badge job-status-{{ it.status|lower }}">{{ it.status }}</span></td>
+          <td>{% if it.priority %}<span class="badge priority-{{ it.priority|lower }}">{{ it.priority }}</span>{% else %}—{% endif %}</td>
+          <td class="score-num">{% if it.final_score is not none %}{{ "%.0f"|format(it.final_score) }}{% else %}—{% endif %}</td>
+          <td>{{ it.error_code or '—' }}</td>
+          <td>{% if it.email_id %}<a class="btn-secondary btn-sm" href="/emails/{{ it.email_id }}/reader">阅读原文</a>{% else %}—{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6"><div class="empty-state">暂无明细记录</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

@@ -1,99 +1,124 @@
 {% extends "base.html" %}
-{% block title %}Paodan Dashboard{% endblock %}
+{% block title %}总览 | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<section class="workbench-hero">
-  <div class="workbench-status">
-    <h2>工作台总览</h2>
-    <div class="status-line"><span class="dot ok"></span> 系统：就绪</div>
-    <div class="status-line">AI：<strong>{{ workbench.selected_profile_name }}</strong>
-      {% if workbench.selected_profile_status.available %}
-        <span class="badge track-governance">可用</span>
-      {% else %}
-        <span class="badge priority-s">不可用</span>
-        <span class="warn">{{ workbench.selected_profile_status.message }}</span>
-      {% endif %}
-    </div>
-    <div class="status-line">待处理：<strong>{{ workbench.ready_import.accepted_files if workbench.ready_import else 0 }}</strong> 封</div>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">编辑台总览</div>
+    <h1>爆料邮箱筛选工作台</h1>
+    <p class="page-desc">按上方五个步骤顺次完成：上传邮件压缩包、一键双轨评分、人工复核高价值线索、审查是否已公开报道、打包导出精选素材。</p>
   </div>
-  <div class="workbench-actions">
-    <a class="btn-primary" href="/import">＋ 导入邮件</a>
-    <form method="post" action="/jobs/start" class="inline-form">
-      <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
-      <input type="hidden" name="import_id" value="{{ workbench.ready_import.import_id if workbench.ready_import else '' }}">
-      <button type="submit" {% if not workbench.ready_import or workbench.active_job %}disabled{% endif %}>▶ 开始筛选</button>
-    </form>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/import">＋ 上传新压缩包</a>
   </div>
-</section>
+</div>
 
 {% if workbench.active_job %}
 <section class="job-progress" data-job-id="{{ workbench.active_job.job_id }}">
-  <h3>当前任务 {{ workbench.active_job.job_id }}</h3>
+  <div class="progress-head">
+    <div>
+      <span class="badge job-status-running">正在评分</span>
+      <strong id="active-job-label">任务 {{ workbench.active_job.job_id }}</strong>
+    </div>
+    <div class="inline-form">
+      <a class="btn-secondary btn-sm" href="/jobs/{{ workbench.active_job.job_id }}">查看详情</a>
+      <form method="post" action="/jobs/{{ workbench.active_job.job_id }}/cancel" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn-ghost-danger btn-sm">停止任务</button>
+      </form>
+    </div>
+  </div>
   <div class="progress-line"><span data-field="processed">{{ workbench.active_job.processed_count }}</span> / <span data-field="total">{{ workbench.active_job.total_count }}</span></div>
   <div class="progress-bar"><div class="progress-fill" data-field="bar"></div></div>
-  <div class="job-counts">S <span data-field="s">{{ workbench.active_job.s_count }}</span>　A <span data-field="a">{{ workbench.active_job.a_count }}</span>　B <span data-field="b">{{ workbench.active_job.b_count }}</span>　失败 <span data-field="failed">{{ workbench.active_job.failed_count }}</span></div>
-  <div>当前：<span data-field="filename">{{ workbench.active_job.current_filename }}</span></div>
-  <form method="post" action="/jobs/{{ workbench.active_job.job_id }}/cancel" class="inline-form">
-    <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
-    <button type="submit">停止任务</button>
-  </form>
+  <div class="job-counts">
+    <span>S 级 <strong data-field="s">{{ workbench.active_job.s_count }}</strong></span>
+    <span>A 级 <strong data-field="a">{{ workbench.active_job.a_count }}</strong></span>
+    <span>B 级 <strong data-field="b">{{ workbench.active_job.b_count }}</strong></span>
+    <span>失败 <strong data-field="failed">{{ workbench.active_job.failed_count }}</strong></span>
+    <span>当前文件：<span data-field="filename">{{ workbench.active_job.current_filename }}</span></span>
+  </div>
 </section>
 {% endif %}
 
-<section class="track-summary">
-  <h2>Track 統計</h2>
-  <div class="track-bars">
-    {% for t, label in [('POLITICAL','政治爆料'),('GOVERNANCE','治理民生'),('MIXED','雙軌'),('NONE','未歸類')] %}
-    <div class="track-item"><span>{{ label }} {{ stats.track_counts.get(t, 0) }}</span></div>
-    {% endfor %}
+<section class="next-step-card">
+  <div>
+    <div class="next-step-meta">
+      <span class="step-tag">当前建议 · 第 {{ next_step.step }} 步</span>
+      <span class="ai-pill">
+        <span class="dot {% if workbench.selected_profile_status.available %}ok{% else %}warn{% endif %}"></span>
+        评分引擎：{{ workbench.selected_profile_name }}{% if not workbench.selected_profile_status.available %}（不可用）{% endif %}
+      </span>
+    </div>
+    <h2>{{ next_step.title }}</h2>
+    <p>{{ next_step.desc }}</p>
+  </div>
+  <div class="next-step-actions">
+    {% if next_step.kind == 'start_job' and workbench.ready_import %}
+    <form method="post" action="/jobs/start" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="import_id" value="{{ workbench.ready_import.import_id }}">
+      <button type="submit" class="btn-primary btn-lg" {% if not workbench.selected_profile_status.available %}disabled{% endif %}>{{ next_step.cta }} →</button>
+    </form>
+    <a class="btn-secondary" href="/jobs">评分中心</a>
+    {% else %}
+    <a class="btn-primary btn-lg" href="{{ next_step.url }}">{{ next_step.cta }} →</a>
+    {% endif %}
   </div>
 </section>
-<section class="cards">
-  {% include "partials/stats_cards.html" %}
-</section>
 
-<section class="filter-bar">
-  <form method="get" action="/">
-    <label>Priority
-      <input type="text" name="priority" value="{{ filters.priorities|join(',') }}" placeholder="S,A,B">
-    </label>
-    <label>Track
-      <select name="track">
-        <option value="">All</option>
-        {% for t in ['POLITICAL','GOVERNANCE','MIXED','NONE'] %}
-        <option value="{{ t }}" {% if filters.track == t %}selected{% endif %}>{{ t }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>Category <input type="text" name="category" value="{{ filters.category }}" placeholder="A06 / G03"></label>
-    <label>Review
-      <select name="review_status">
-        <option value="">All</option>
-        {% for k,v in review_statuses.items() %}
-        <option value="{{ k }}" {% if filters.review_status == k %}selected{% endif %}>{{ v }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>Days
-      <select name="days">
-        {% for d,label in [('today','今日'),('7','7天'),('30','30天'),('all','全部')] %}
-        <option value="{{ d }}" {% if filters.days == d %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>Search <input type="search" name="q" value="{{ filters.q }}" maxlength="200"></label>
-    <button type="submit">篩選</button>
-    <a class="btn-link" href="/">清除</a>
-  </form>
-</section>
+{% include "partials/stats_cards.html" %}
 
-<section class="lead-list">
-  <h2>高價值線索列表</h2>
+<section class="panel">
+  <div class="section-head">
+    <h2>高价值线索一览</h2>
+    <a class="btn-secondary btn-sm" href="/leads">进入第 3 步逐封复核 →</a>
+  </div>
+
+  <div class="filter-bar">
+    <form method="get" action="/">
+      <label>级别
+        <input type="text" name="priority" value="{{ filters.priorities|join(',') }}" placeholder="S,A,B">
+      </label>
+      <label>赛道
+        <select name="track">
+          <option value="">全部赛道</option>
+          {% for t, label in track_labels.items() %}
+          <option value="{{ t }}" {% if filters.track == t %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>分类
+        <input type="text" name="category" value="{{ filters.category }}" placeholder="例如 A06 / G03">
+      </label>
+      <label>复核状态
+        <select name="review_status">
+          <option value="">全部状态</option>
+          {% for k, v in review_statuses.items() %}
+          <option value="{{ k }}" {% if filters.review_status == k %}selected{% endif %}>{{ v }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>时间范围
+        <select name="days">
+          {% for d, label in [('today','今日'),('7','近 7 天'),('30','近 30 天'),('all','全部')] %}
+          <option value="{{ d }}" {% if filters.days == d %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>关键词
+        <input type="search" name="q" value="{{ filters.q }}" maxlength="200" placeholder="搜索标题或摘要">
+      </label>
+      <button type="submit">筛选</button>
+      <a class="btn-secondary" href="/">重置</a>
+    </form>
+  </div>
+
   {% include "partials/email_table.html" %}
+
   {% if total_pages > 1 %}
   <div class="pagination">
-    {% if page > 1 %}<a href="?{{ request.url.query }}&page={{ page-1 }}">上一頁</a>{% endif %}
-    <span>{{ page }} / {{ total_pages }}</span>
-    {% if page < total_pages %}<a href="?{{ request.url.query }}&page={{ page+1 }}">下一頁</a>{% endif %}
+    {% if page > 1 %}<a href="?{{ request.url.query }}&amp;page={{ page-1 }}">上一页</a>{% endif %}
+    <span>第 {{ page }} / {{ total_pages }} 页（共 {{ total }} 封）</span>
+    {% if page < total_pages %}<a href="?{{ request.url.query }}&amp;page={{ page+1 }}">下一页</a>{% endif %}
   </div>
   {% endif %}
 </section>

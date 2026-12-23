@@ -1,44 +1,125 @@
 {% extends "base.html" %}
-{% block title %}高价值线索 | Paodan{% endblock %}
+{% block title %}第 3 步：人工复核 | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<h2>高价值线索</h2>
-<section class="filter-bar">
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 3 步 / 共 5 步</div>
+    <h1>人工复核高价值邮件</h1>
+    <p class="page-desc">聚焦系统筛出的高价值邮件。点开「阅读原文」查看全文与核查清单，或直接在卡片上点击「通过复核」，即可自动进入第 4 步公开性审查。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-primary" href="/disclosure">前往第 4 步：公开性审查（{{ workflow_counts.get('pending_disclosure', 0) }}）→</a>
+  </div>
+</div>
+
+<div class="tabs" role="tablist">
+  <a class="tab {% if view == 'pending' %}active{% endif %}" href="/leads?view=pending">
+    待复核高价值 <span class="tab-count">{{ workflow_counts.get('pending_review', 0) }}</span>
+  </a>
+  <a class="tab {% if view == 'sa' %}active{% endif %}" href="/leads?view=sa">仅看 S/A 级</a>
+  <a class="tab {% if view == 'approved' %}active{% endif %}" href="/leads?view=approved">
+    已通过复核 <span class="tab-count">{{ workflow_counts.get('approved_total', 0) }}</span>
+  </a>
+  <a class="tab {% if view == 'rejected' %}active{% endif %}" href="/leads?view=rejected">已淘汰 / 误报</a>
+  <a class="tab {% if view == 'all' %}active{% endif %}" href="/leads?view=all">全部级别（含 C/D）</a>
+</div>
+
+<div class="filter-bar">
   <form method="get" action="/leads">
-    <label>Priority <input type="text" name="priority" value="{{ filters.priorities|join(',') }}"></label>
-    <label>Track
+    <label>级别
+      <input type="text" name="priority" value="{{ filters.priorities|join(',') }}" placeholder="S,A,B">
+    </label>
+    <label>赛道
       <select name="track">
-        <option value="">All</option>
-        {% for t in ['POLITICAL','GOVERNANCE','MIXED','NONE'] %}
-        <option value="{{ t }}" {% if filters.track == t %}selected{% endif %}>{{ t }}</option>
+        <option value="">全部赛道</option>
+        {% for t, label in track_labels.items() %}
+        <option value="{{ t }}" {% if filters.track == t %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
     </label>
-    <label>Category <input type="text" name="category" value="{{ filters.category }}"></label>
-    <label>Review
+    <label>分类
+      <input type="text" name="category" value="{{ filters.category }}" placeholder="A06 / G03">
+    </label>
+    <label>复核状态
       <select name="review_status">
-        <option value="">All</option>
-        {% for k,v in review_statuses.items() %}
+        <option value="">全部状态</option>
+        {% for k, v in review_statuses.items() %}
         <option value="{{ k }}" {% if filters.review_status == k %}selected{% endif %}>{{ v }}</option>
         {% endfor %}
       </select>
     </label>
-    <label>Days
-      <select name="days">
-        {% for d,label in [('today','今日'),('7','7天'),('30','30天'),('all','全部')] %}
-        <option value="{{ d }}" {% if filters.days == d %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
+    <label>关键词
+      <input type="search" name="q" value="{{ filters.q }}" maxlength="200" placeholder="搜索标题或摘要">
     </label>
-    <label>Search <input type="search" name="q" value="{{ filters.q }}" maxlength="200"></label>
-    <button type="submit">篩選</button>
+    <button type="submit">筛选</button>
+    <a class="btn-secondary" href="/leads">重置</a>
   </form>
-</section>
-{% include "partials/email_table.html" %}
+</div>
+
+<div class="lead-card-list" data-csrf-token="{{ csrf_token }}">
+{% for item in items %}
+  <article class="lead-card {% if item.review_status in ('PRIORITY','VERIFIED') %}is-approved{% elif item.review_status in ('LOW_VALUE','FALSE_POSITIVE','ARCHIVED') %}is-rejected{% endif %}" data-email-card="{{ item.email_id }}">
+    <div class="lead-card-top">
+      <div class="lead-badges">
+        <span class="badge priority-{{ item.priority|lower }}">{{ item.priority }} 级</span>
+        <span class="score-num">{{ "%.0f"|format(item.final_score) }} 分</span>
+        <span class="badge track-{{ item.primary_track|lower }}">{{ track_labels.get(item.primary_track, item.primary_track) }}</span>
+        {% for c in (item.political_categories + item.governance_categories)[:4] %}
+        <span class="cat">{{ c }}</span>
+        {% endfor %}
+      </div>
+      <div class="lead-badges">
+        <span class="badge review-{{ item.review_status|lower }}" data-review-badge>{{ item.review_status_label }}</span>
+        {% if item.review_status in ('PRIORITY','VERIFIED') %}
+        <span class="badge pub-{{ item.public_status|lower }}">{{ item.public_status_label }}</span>
+        {% endif %}
+        <span class="hint-inline">{{ item.processed_at[:10] }}</span>
+      </div>
+    </div>
+
+    <h3 class="lead-title"><a href="/emails/{{ item.email_id }}/reader">{{ item.subject[:120] or '(无标题)' }}</a></h3>
+    <p class="lead-summary">{{ item.summary or '暂无自动摘要，请点击阅读原文查看。' }}</p>
+
+    {% if item.editor_note %}
+    <div class="hint"><strong>编辑备注：</strong>{{ item.editor_note }}</div>
+    {% endif %}
+
+    <div class="lead-footer">
+      <div class="lead-links">
+        <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}/reader">阅读原文与附件</a>
+        <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}">查看系统研判</a>
+      </div>
+      <div class="quick-actions">
+        <button type="button" class="btn-success btn-sm quick-review-btn"
+                data-email-id="{{ item.email_id }}"
+                data-status="PRIORITY"
+                data-note="{{ item.editor_note }}">通过复核（进第 4 步）</button>
+        <button type="button" class="btn-secondary btn-sm quick-review-btn"
+                data-email-id="{{ item.email_id }}"
+                data-status="VERIFY"
+                data-note="{{ item.editor_note }}">待核查</button>
+        <button type="button" class="btn-ghost-danger btn-sm quick-review-btn"
+                data-email-id="{{ item.email_id }}"
+                data-status="FALSE_POSITIVE"
+                data-note="{{ item.editor_note }}">淘汰 / 误报</button>
+      </div>
+    </div>
+  </article>
+{% else %}
+  <section class="panel">
+    <div class="empty-state">
+      <strong>当前视图下没有待处理邮件</strong>
+      你可以切换上方标签查看其他状态，或前往 <a href="/disclosure">第 4 步：公开性审查</a>。
+    </div>
+  </section>
+{% endfor %}
+</div>
+
 {% if total_pages > 1 %}
 <div class="pagination">
-  {% if page > 1 %}<a href="?{{ request.url.query }}&page={{ page-1 }}">上一頁</a>{% endif %}
-  <span>{{ page }} / {{ total_pages }}</span>
-  {% if page < total_pages %}<a href="?{{ request.url.query }}&page={{ page+1 }}">下一頁</a>{% endif %}
+  {% if page > 1 %}<a href="?{{ request.url.query }}&amp;page={{ page-1 }}">上一页</a>{% endif %}
+  <span>第 {{ page }} / {{ total_pages }} 页（共 {{ total }} 封）</span>
+  {% if page < total_pages %}<a href="?{{ request.url.query }}&amp;page={{ page+1 }}">下一页</a>{% endif %}
 </div>
 {% endif %}
 {% endblock %}

@@ -20,6 +20,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ..config import DB_PATH
+from ..paths import bundle_root, user_data_root
 from ..workbench.job_runner import JobRunner
 from .config import DashboardConfigError, load_dashboard_config
 from .db import connect_dashboard, ensure_database
@@ -33,8 +34,8 @@ from .routes import reviews as review_routes
 from .routes import settings as setting_routes
 
 BASE_DIR = Path(__file__).resolve().parent
-TEMPLATES_DIR = BASE_DIR / "templates"
-STATIC_DIR = BASE_DIR / "static"
+TEMPLATES_DIR = bundle_root() / "app" / "dashboard" / "templates"
+STATIC_DIR = bundle_root() / "app" / "dashboard" / "static"
 ALLOWED_HOSTS = ["127.0.0.1", "localhost", "::1", "testserver"]
 
 
@@ -53,7 +54,7 @@ def create_app(db_path: str | Path | None = None,
     app.state.csrf_token = secrets.token_urlsafe(24)
     app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     app.state.import_staging_root = (Path(import_staging_root) if import_staging_root
-                                    else BASE_DIR.parents[1] / "data" / "import_staging")
+                                    else user_data_root() / "data" / "import_staging")
     app.state.job_runner = JobRunner(resolved_db, staging_root=app.state.import_staging_root)
     app.state.job_runner.recover_on_startup()
 

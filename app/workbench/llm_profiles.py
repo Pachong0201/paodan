@@ -105,7 +105,8 @@ def _read_custom_api_key(db_path: str | Path | None) -> str:
 
 def load_llm_profiles(config_path: Path | str | None = None,
                       db_path: str | Path | None = None) -> Dict[str, LLMProfile]:
-    path = Path(config_path) if config_path else Path(__file__).resolve().parents[2] / "config" / "llm_profiles.yaml"
+    from ..paths import bundle_root
+    path = Path(config_path) if config_path else bundle_root() / "config" / "llm_profiles.yaml"
     if not path.exists():
         return {
             "off": LLMProfile("off", "关闭 AI", "off"),

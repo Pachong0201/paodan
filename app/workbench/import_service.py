@@ -28,10 +28,11 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 from .config import ROOT, WorkbenchImportConfig, load_workbench_config
 from ..config import DB_PATH
+from ..paths import user_data_root
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_STAGING_ROOT = ROOT / "data" / "import_staging"
+DEFAULT_STAGING_ROOT = user_data_root() / "data" / "import_staging"
 IGNORED_DIR_NAMES = {"__MACOSX"}
 IGNORED_BASENAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 

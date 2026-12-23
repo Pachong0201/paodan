@@ -1,0 +1,86 @@
+name: Build Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Installer version (e.g. 5.1.0)"
+        required: false
+        default: "5.1.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints.txt
+          pip install pyinstaller
+
+      - name: Run unit and workflow tests
+        run: |
+          pytest tests/dashboard/ tests/workbench/ tests/test_newsroom_screening_gates.py tests/test_llm_verdict_gating.py -q
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = @(
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "Found ISCC.exe at $iscc"
+          }
+
+      - name: Build Windows executable, selfcheck, installer, and portable ZIP
+        id: build
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_name }}".StartsWith("v")) {
+            $ver = "${{ github.ref_name }}".Substring(1)
+          } elseif ("${{ inputs.version }}") {
+            $ver = "${{ inputs.version }}"
+          } else {
+            $ver = "5.1.0"
+          }
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          pwsh -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build_windows_installer.ps1 -Version $ver
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: paodan-windows-installer-${{ steps.build.outputs.version }}
+          path: |
+            dist/installer/Paodan_Workbench_Setup_*.exe
+            dist/installer/Paodan_Workbench_Portable_*.zip
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = Get-ChildItem "dist/installer/*" | ForEach-Object { $_.FullName }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $files --title "报社爆料筛选操作台 $tag" --notes "包含 Windows 标准安装程序（Setup.exe）与免安装便携包（Portable.zip）。"
+          } else {
+            gh release upload $tag $files --clobber
+          }

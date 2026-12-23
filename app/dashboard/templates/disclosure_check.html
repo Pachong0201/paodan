@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}第 4 步：公开性审查 | 报社爆料筛选操作台{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 4 步 / 共 5 步</div>
+    <h1>审查事件是否已经公开</h1>
+    <p class="page-desc">这里仅列出你在第 3 步「通过复核」的高价值邮件。系统已自动完成本地旧案库比对与旧闻信号预警（纯离线，不向外部发送邮件内容）。请核查后标记是否已公开。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/leads?view=approved">← 返回第 3 步</a>
+    <a class="btn-primary" href="/export">前往第 5 步：打包导出（{{ workflow_counts.get('ready_export', 0) }}）→</a>
+  </div>
+</div>
+
+<div class="tabs" role="tablist">
+  <a class="tab {% if public_filter == 'ALL' %}active{% endif %}" href="/disclosure?public_status=ALL">
+    全部已复核 <span class="tab-count">{{ counts.get('ALL', 0) }}</span>
+  </a>
+  <a class="tab {% if public_filter == 'UNCHECKED' %}active{% endif %}" href="/disclosure?public_status=UNCHECKED">
+    待查公开性 <span class="tab-count">{{ counts.get('UNCHECKED', 0) }}</span>
+  </a>
+  <a class="tab {% if public_filter == 'UNPUBLIC' %}active{% endif %}" href="/disclosure?public_status=UNPUBLIC">
+    未公开（独家） <span class="tab-count">{{ counts.get('UNPUBLIC', 0) }}</span>
+  </a>
+  <a class="tab {% if public_filter == 'PARTIAL_NEW' %}active{% endif %}" href="/disclosure?public_status=PARTIAL_NEW">
+    部分公开（含新证） <span class="tab-count">{{ counts.get('PARTIAL_NEW', 0) }}</span>
+  </a>
+  <a class="tab {% if public_filter == 'PUBLIC_OLD' %}active{% endif %}" href="/disclosure?public_status=PUBLIC_OLD">
+    已公开（淘汰） <span class="tab-count">{{ counts.get('PUBLIC_OLD', 0) }}</span>
+  </a>
+</div>
+
+<div class="filter-bar">
+  <form method="get" action="/disclosure">
+    <input type="hidden" name="public_status" value="{{ public_filter }}">
+    <label>搜索已复核线索
+      <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="按标题、摘要或编辑备注搜索">
+    </label>
+    <button type="submit">筛选</button>
+    <a class="btn-secondary" href="/disclosure">重置</a>
+  </form>
+</div>
+
+<div class="disclosure-list">
+{% for item in items %}
+  <article class="disclosure-card status-{{ item.public_status|lower }} {% if item.has_public_warning %}has-warning{% endif %}" data-disclosure-card="{{ item.email_id }}">
+    <div class="lead-card-top">
+      <div class="lead-badges">
+        <span class="badge priority-{{ item.priority|lower }}">{{ item.priority }} 级</span>
+        <span class="score-num">{{ "%.0f"|format(item.final_score) }} 分</span>
+        <span class="badge track-{{ item.primary_track|lower }}">{{ track_labels.get(item.primary_track, item.primary_track) }}</span>
+        <span class="badge review-{{ item.review_status|lower }}">{{ item.review_status_label }}</span>
+        {% if item.evidence_stage %}
+        <span class="pat">阶段 {{ item.evidence_stage }}</span>
+        {% endif %}
+      </div>
+      <div class="lead-badges">
+        <span class="badge pub-{{ item.public_status|lower }}" data-public-badge>{{ item.public_status_label }}</span>
+        <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}/reader">阅读原文</a>
+        <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}">系统研判</a>
+      </div>
+    </div>
+
+    <h3 class="lead-title"><a href="/emails/{{ item.email_id }}/reader">{{ item.subject[:120] or '(无标题)' }}</a></h3>
+    <p class="lead-summary">{{ item.summary or '暂无自动摘要' }}</p>
+
+    {% if item.editor_note %}
+    <div class="hint"><strong>第 3 步复核备注：</strong>{{ item.editor_note }}</div>
+    {% endif %}
+
+    <div class="precheck-box {% if item.has_public_warning %}is-warn{% endif %}">
+      <div class="precheck-title">
+        {% if item.has_public_warning %}
+        系统公开性预警：发现旧案库命中或旧闻/反向结果信号，请重点复核是否已公开
+        {% else %}
+        本地预检：未命中已知旧案库，请复制下方安全检索词在外部新闻库快速核实
+        {% endif %}
+      </div>
+
+      {% if item.known_case_hits %}
+      <ul class="precheck-list">
+        {% for hit in item.known_case_hits %}
+        <li><strong>已知案件（{{ hit.date or '日期未知' }}）：</strong>{{ hit.events }}{% if hit.outcome %} — 结局：{{ hit.outcome }}{% endif %}{% if hit.matched_keys %}（匹配：{{ hit.matched_keys }}）{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
+      {% if item.old_news_signals %}
+      <ul class="precheck-list">
+        {% for s in item.old_news_signals %}
+        <li>{{ s }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
+      {% if item.new_info_signals %}
+      <div class="hint"><strong>疑似新增信息：</strong>{{ item.new_info_signals|join('；') }}</div>
+      {% endif %}
+
+      {% if item.search_query %}
+      <div class="query-bar">
+        <div>
+          <span class="hint-inline">建议安全检索词（已脱敏）：</span>
+          <span class="query-text">{{ item.search_query }}</span>
+        </div>
+        <button type="button" class="btn-secondary btn-sm copy-query-btn" data-query="{{ item.search_query }}">复制检索词</button>
+      </div>
+      {% endif %}
+    </div>
+
+    <form class="disclosure-form" data-email-id="{{ item.email_id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>
+        <span class="hint-inline">核实说明（可记录报道标题、发布日期、或为何判断为未公开/含新证）</span>
+        <textarea name="public_evidence_note" rows="2" maxlength="5000" placeholder="例如：已在主流媒体检索未见报道；或 2025 年曾报道但本邮件提供了新银行流水。">{{ item.public_evidence_note }}</textarea>
+      </label>
+      <div class="disclosure-actions">
+        <button type="button" class="btn-success btn-sm disclosure-decision-btn" data-public-status="UNPUBLIC">未公开（独家 · 纳入导出）</button>
+        <button type="button" class="btn-secondary btn-sm disclosure-decision-btn" data-public-status="PARTIAL_NEW">部分公开（含新证 · 纳入导出）</button>
+        <button type="button" class="btn-ghost-danger btn-sm disclosure-decision-btn" data-public-status="PUBLIC_OLD">已公开（旧闻淘汰 · 不导出）</button>
+        <span class="save-msg" data-disclosure-msg>{% if item.public_checked_at %}已核实：{{ item.public_checked_at[:19].replace('T', ' ') }}{% endif %}</span>
+      </div>
+    </form>
+  </article>
+{% else %}
+  <section class="panel">
+    <div class="empty-state">
+      <strong>当前筛选下没有需要审查公开性的邮件</strong>
+      请先在 <a href="/leads">第 3 步人工复核</a> 中点击「通过复核」，邮件会自动出现在这里。
+    </div>
+  </section>
+{% endfor %}
+</div>
+
+{% if total_pages > 1 %}
+<div class="pagination">
+  {% if page > 1 %}<a href="?public_status={{ public_filter }}&amp;q={{ q }}&amp;page={{ page-1 }}">上一页</a>{% endif %}
+  <span>第 {{ page }} / {{ total_pages }} 页（共 {{ total }} 封）</span>
+  {% if page < total_pages %}<a href="?public_status={{ public_filter }}&amp;q={{ q }}&amp;page={{ page+1 }}">下一页</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

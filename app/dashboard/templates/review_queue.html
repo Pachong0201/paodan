@@ -1,58 +1,69 @@
 {% extends "base.html" %}
-{% block title %}Review Queue | Paodan{% endblock %}
+{% block title %}全部审核记录 | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<h2>Review Queue（人工審核隊列）</h2>
-<p class="hint">系統待審 + 人工標記狀態；人工狀態不會修改自動評分。</p>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">辅助视图</div>
+    <h1>全部审核记录</h1>
+    <p class="page-desc">查看系统待审及历史人工标记记录。如需按标准五步工作流导出精选邮件，推荐前往 <a href="/export">第 5 步：打包导出</a>。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-primary" href="/export">前往第 5 步：打包导出 →</a>
+  </div>
+</div>
 
-<section class="card">
-  <h3>打包導出審核通過郵件</h3>
-  <p class="hint">
-    將人工審核通過的郵件打包為 ZIP，內含原始 EML（若本機仍保留）、manifest.json、
-    reviewed_emails.csv 與說明檔。原始 EML 已不可用時會以資料庫正文回退為 .txt。
-  </p>
+<section class="panel">
+  <div class="section-head">
+    <h2>快速打包导出审核通过邮件</h2>
+  </div>
+  <p class="hint">将人工审核通过的邮件打包为 ZIP，内含原始 EML（若本机仍保留）、manifest.json、reviewed_emails.csv 与说明文件。</p>
   <form method="post" action="/review/export" class="inline-form">
     <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
-    <label>導出範圍
+    <label>导出范围
       <select name="reviewed_status">
-        <option value="VERIFIED">已核實（{{ export_counts["VERIFIED"] }} 封）</option>
-        <option value="PRIORITY">重點跟進（{{ export_counts["PRIORITY"] }} 封）</option>
-        <option value="VERIFIED,PRIORITY">已核實 + 重點跟進（{{ export_counts["VERIFIED,PRIORITY"] }} 封）</option>
+        <option value="VERIFIED">已核实（{{ export_counts["VERIFIED"] }} 封）</option>
+        <option value="PRIORITY">重点跟进（{{ export_counts["PRIORITY"] }} 封）</option>
+        <option value="VERIFIED,PRIORITY">已核实 + 重点跟进（{{ export_counts["VERIFIED,PRIORITY"] }} 封）</option>
       </select>
     </label>
-    <button type="submit">打包導出 ZIP</button>
+    <button type="submit" class="btn-secondary">打包导出 ZIP</button>
   </form>
 </section>
 
-<section class="filter-bar">
-  <form method="get" action="/review">
-    <label>Review
-      <select name="review_status">
-        <option value="">Active (UNREVIEWED/VERIFY/PRIORITY)</option>
-        {% for k,v in review_statuses.items() %}
-        <option value="{{ k }}" {% if filters.review_status == k %}selected{% endif %}>{{ v }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>Priority <input type="text" name="priority" value="{{ filters.priorities|join(',') }}"></label>
-    <label>Track <input type="text" name="track" value="{{ filters.track }}"></label>
-    <label>Search <input type="search" name="q" value="{{ filters.q }}"></label>
-    <label>Days
-      <select name="days">
-        <option value="today">今日</option>
-        <option value="7" {% if filters.days == '7' %}selected{% endif %}>7天</option>
-        <option value="30" {% if filters.days == '30' %}selected{% endif %}>30天</option>
-        <option value="all" {% if filters.days == 'all' %}selected{% endif %}>全部</option>
-      </select>
-    </label>
-    <button type="submit">篩選</button>
-  </form>
+<section class="panel">
+  <div class="filter-bar">
+    <form method="get" action="/review">
+      <label>复核状态
+        <select name="review_status">
+          <option value="">待处理（未审核 / 待核查 / 重点跟进）</option>
+          {% for k, v in review_statuses.items() %}
+          <option value="{{ k }}" {% if filters.review_status == k %}selected{% endif %}>{{ v }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>级别 <input type="text" name="priority" value="{{ filters.priorities|join(',') }}"></label>
+      <label>赛道 <input type="text" name="track" value="{{ filters.track }}"></label>
+      <label>关键词 <input type="search" name="q" value="{{ filters.q }}"></label>
+      <label>时间范围
+        <select name="days">
+          <option value="today" {% if filters.days == '1' %}selected{% endif %}>今日</option>
+          <option value="7" {% if filters.days == '7' %}selected{% endif %}>近 7 天</option>
+          <option value="30" {% if filters.days == '30' %}selected{% endif %}>近 30 天</option>
+          <option value="all" {% if filters.days == 'all' %}selected{% endif %}>全部</option>
+        </select>
+      </label>
+      <button type="submit">筛选</button>
+    </form>
+  </div>
+
+  {% include "partials/email_table.html" %}
+
+  {% if total_pages > 1 %}
+  <div class="pagination">
+    {% if page > 1 %}<a href="?{{ request.url.query }}&amp;page={{ page-1 }}">上一页</a>{% endif %}
+    <span>第 {{ page }} / {{ total_pages }} 页（共 {{ total }} 封）</span>
+    {% if page < total_pages %}<a href="?{{ request.url.query }}&amp;page={{ page+1 }}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
 </section>
-{% include "partials/email_table.html" %}
-{% if total_pages > 1 %}
-<div class="pagination">
-  {% if page > 1 %}<a href="?{{ request.url.query }}&page={{ page-1 }}">上一頁</a>{% endif %}
-  <span>{{ page }} / {{ total_pages }}</span>
-  {% if page < total_pages %}<a href="?{{ request.url.query }}&page={{ page+1 }}">下一頁</a>{% endif %}
-</div>
-{% endif %}
 {% endblock %}

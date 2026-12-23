@@ -1,70 +1,126 @@
 {% extends "base.html" %}
-{% block title %}{{ reader.priority }} | {{ reader.subject }} | Paodan Reader{% endblock %}
+{% block title %}{{ reader.priority }} | {{ reader.subject }} | 原文阅读{% endblock %}
 {% block content %}
-<div class="sensitive-banner">⚠ 敏感原始材料，仅限本机查看</div>
-<p>
-  <a href="/leads">← 返回高价值线索</a> |
-  <a href="/emails/{{ reader.email_id }}">系统研判</a>
-</p>
-<h2>{{ reader.subject }}</h2>
-<div class="reader-meta">
-  <span class="badge priority-{{ reader.priority|lower }}">{{ reader.priority }}</span>
-  <span>{{ "%.1f"|format(reader.final_score) }}</span>
-  <span>{{ reader.primary_track }}</span>
-  <span>{{ reader.processed_at }}</span>
+<div class="sensitive-banner">提示：此页面仅限本机查看，包含敏感原始邮件正文；来源发件人默认隐藏，需主动点击后显示。</div>
+
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 3 步 · 原文与核验</div>
+    <h1>{{ reader.subject or '(无标题)' }}</h1>
+    <div class="reader-meta">
+      <span class="badge priority-{{ reader.priority|lower }}">{{ reader.priority }} 级</span>
+      <span class="score-num">{{ "%.1f"|format(reader.final_score) }} 分</span>
+      <span class="badge track-{{ reader.primary_track|lower }}">{{ track_labels.get(reader.primary_track, reader.primary_track) }}</span>
+      {% if detail_safe.evidence_stage %}<span class="pat">阶段 {{ detail_safe.evidence_stage }}</span>{% endif %}
+      <span class="hint-inline">{{ reader.processed_at[:19].replace('T', ' ') }}</span>
+    </div>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/leads">← 返回第 3 步列表</a>
+    <a class="btn-secondary" href="/emails/{{ reader.email_id }}">查看完整研判</a>
+    <a class="btn-primary" href="/disclosure">第 4 步：公开性审查 →</a>
+  </div>
 </div>
 
-<section class="card">
-  <h3>来源信息</h3>
-  <button type="button" id="reveal-source" data-email-id="{{ reader.email_id }}">显示来源信息</button>
-  <div id="source-box" class="source-box"></div>
-</section>
+<div class="reader-layout">
+  <div class="reader-main">
+    <section class="panel">
+      <div class="section-head">
+        <h2>来源信息</h2>
+        <button type="button" class="btn-secondary btn-sm" id="reveal-source" data-email-id="{{ reader.email_id }}">显示发件人来源</button>
+      </div>
+      <div id="source-box" class="source-box hint-inline">默认已隐藏以保护爆料人隐私，点击右上按钮后按需加载。</div>
+    </section>
 
-<section class="card">
-  <h3>邮件正文</h3>
-  {% if reader.body_text %}
-  <pre class="raw-body">{{ reader.body_text }}</pre>
-  {% else %}
-  <p>原始正文不可用</p>
-  {% endif %}
-</section>
+    <section class="panel">
+      <h2>邮件正文</h2>
+      {% if reader.body_text %}
+      <pre class="raw-body">{{ reader.body_text }}</pre>
+      {% else %}
+      <div class="empty-state">原始正文不可用</div>
+      {% endif %}
+    </section>
 
-<section class="card">
-  <h3>附件</h3>
-  {% if reader.attachments %}
-  <table class="data-table">
-    <thead><tr><th>Filename</th><th>Type</th><th>Status</th><th>Text</th></tr></thead>
-    <tbody>
-    {% for a in reader.attachments %}
-      <tr>
-        <td>{{ a.filename }}</td>
-        <td>{{ a.file_type }}</td>
-        <td>{{ a.extraction_status }}</td>
-        <td>{% if a.text_len %}<a href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}">查看提取内容</a>{% else %}无提取文本{% endif %}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p>无附件</p>
-  {% endif %}
-</section>
+    <section class="panel">
+      <h2>附件列表</h2>
+      {% if reader.attachments %}
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>文件名</th><th>类型</th><th>解析状态</th><th>提取文本</th></tr></thead>
+          <tbody>
+          {% for a in reader.attachments %}
+            <tr>
+              <td>{{ a.filename }}</td>
+              <td>{{ a.file_type }}</td>
+              <td>{{ a.extraction_status }}</td>
+              <td>{% if a.text_len %}<a class="btn-secondary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}">查看提取内容</a>{% else %}无提取文本{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="hint">无附件</p>
+      {% endif %}
+    </section>
+  </div>
 
-<section class="card human-review">
-  <h3>人工快速审核</h3>
-  <p class="hint">人工备注，不影响系统评分</p>
-  <form id="reader-review-form" data-email-id="{{ reader.email_id }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Review Status
-      <select name="status">
-        {% for k,v in review_statuses.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
-      </select>
-    </label>
-    <label>Editor Note
-      <textarea name="editor_note" maxlength="5000" rows="4"></textarea>
-    </label>
-    <button type="submit">保存</button>
-    <span id="reader-review-saved" class="save-msg"></span>
-  </form>
-</section>
+  <aside class="reader-side">
+    {% if detail_safe.summary or detail_safe.verification_targets %}
+    <section class="panel">
+      <h3>线索摘要与核查清单</h3>
+      {% if detail_safe.summary %}<p class="hint">{{ detail_safe.summary }}</p>{% endif %}
+      {% if detail_safe.verification_targets %}
+      <ul class="checklist">
+        {% for vt in detail_safe.verification_targets %}
+        <li>□ {{ vt }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section class="panel">
+      <h3>人工复核决定（第 3 步）</h3>
+      <p class="hint">人工备注不影响系统原始评分。</p>
+      <form id="reader-review-form" class="field-stack" data-email-id="{{ reader.email_id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>复核状态
+          <select name="status">
+            {% for k, v in review_statuses.items() %}
+            <option value="{{ k }}" {% if review.review_status == k %}selected{% endif %}>{{ v }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>编辑备注
+          <textarea name="editor_note" maxlength="5000" rows="4" placeholder="记录核查重点或复核理由…">{{ review.editor_note }}</textarea>
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn-primary">保存复核结果</button>
+          <span id="reader-review-saved" class="save-msg"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h3>公开性审查（第 4 步）</h3>
+      <form class="disclosure-form" data-email-id="{{ reader.email_id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="lead-badges">
+          <span class="badge pub-{{ review.public_status|lower }}" data-public-badge>{{ review.public_status_label }}</span>
+        </div>
+        <label>
+          <span class="hint-inline">核实说明（可选）</span>
+          <textarea name="public_evidence_note" rows="2" maxlength="5000" placeholder="记录检索结果或已知报道日期…">{{ review.public_evidence_note }}</textarea>
+        </label>
+        <div class="disclosure-actions">
+          <button type="button" class="btn-success btn-sm disclosure-decision-btn" data-public-status="UNPUBLIC">未公开（独家）</button>
+          <button type="button" class="btn-secondary btn-sm disclosure-decision-btn" data-public-status="PARTIAL_NEW">含新证</button>
+          <button type="button" class="btn-ghost-danger btn-sm disclosure-decision-btn" data-public-status="PUBLIC_OLD">已公开淘汰</button>
+        </div>
+        <span class="save-msg" data-disclosure-msg></span>
+      </form>
+    </section>
+  </aside>
+</div>
 {% endblock %}

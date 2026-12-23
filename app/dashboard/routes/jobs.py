@@ -8,10 +8,11 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ...workbench.job_repository import WorkbenchRepository
-from ...workbench.llm_profiles import get_profile, profile_status
+from ...workbench.llm_profiles import get_profile, load_llm_profiles, profile_status
 from ...workbench.models import JobRuntimeConfig
 from ...workbench.runtime_settings import get_selected_profile_id
 from ..db import connect_dashboard
+from ..queries import get_workflow_counts
 from ..security_utils import verify_csrf
 
 router = APIRouter()
@@ -19,11 +20,28 @@ router = APIRouter()
 
 @router.get("/jobs", response_class=HTMLResponse)
 def jobs_page(request: Request):
-    with connect_dashboard(request.app.state.db_path) as conn:
+    db_path = request.app.state.db_path
+    profiles = load_llm_profiles(db_path=db_path)
+    statuses = {pid: profile_status(pid, db_path=db_path) for pid in profiles}
+    with connect_dashboard(db_path) as conn:
         repo = WorkbenchRepository(conn)
         jobs = repo.list_jobs()
+        ready_batches = repo.list_ready_import_batches(limit=20)
+        active_job = repo.get_active_job()
+        current_profile = get_selected_profile_id(conn)
+        workflow_counts = get_workflow_counts(conn)
     return request.app.state.templates.TemplateResponse(
-        request, "jobs.html", {"request": request, "jobs": jobs})
+        request, "jobs.html", {
+            "request": request,
+            "jobs": jobs,
+            "ready_batches": ready_batches,
+            "active_job": active_job,
+            "profiles": [p.safe_dict() for p in profiles.values()],
+            "profile_statuses": statuses,
+            "current_profile": current_profile,
+            "workflow_counts": workflow_counts,
+            "csrf_token": request.app.state.csrf_token,
+        })
 
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -34,8 +52,15 @@ def job_detail(request: Request, job_id: str):
         if job is None:
             raise HTTPException(status_code=404, detail="not found")
         items = repo.list_job_items(job_id)
+        workflow_counts = get_workflow_counts(conn)
     return request.app.state.templates.TemplateResponse(
-        request, "job_detail.html", {"request": request, "job": job, "items": items})
+        request, "job_detail.html", {
+            "request": request,
+            "job": job,
+            "items": items,
+            "workflow_counts": workflow_counts,
+            "csrf_token": request.app.state.csrf_token,
+        })
 
 
 @router.get("/jobs/{job_id}/status")

@@ -190,10 +190,20 @@ class FinalScorer:
         rs = float(rule.rule_score or 0)
         if rs < 45:
             cap = min(cap, 38.0)          # 纯噪声信 -> 最高 D
+        elif rs < 60:
+            cap = min(cap, 55.0)          # 弱信号/纯政策意见 -> 最高 C
         elif rs < 70:
             cap = min(cap, 65.0)          # 弱信号但真实题材 -> 最多 B 下限，不进 A
         elif rs < 90:
             cap = min(cap, 80.0)          # 中等信号 -> 最多 A 下限
+        # 硬门禁 1：无证据/无金额/无强 Pattern 且低具体性（捕风捉影）-> 最高 C(45)
+        has_e_kw = bool(rule.matched_keywords.get("E"))
+        if not has_e_kw and not rule.money and not strong_pat and specific < 5.0:
+            cap = min(cap, 45.0)
+        # 硬门禁 2：纯私德绯闻（仅 A14），无公权/利益冲突/违法类别叠加 -> 最高 C(45)
+        cats_set = set(llm.categories or rule.matched_categories or [])
+        if cats_set == {"A14"} and not rule.money and not strong_pat:
+            cap = min(cap, 45.0)
         if neg_caps:
             cap = min(cap, min(neg_caps))
         # EX 且无新增证据
@@ -470,8 +480,18 @@ class FinalScorer:
             return 0.0
         if oldish and not rule.money:
             return 5.0
-        # 新爆料线索默认给满新颖度
-        return 10.0
+        # 不再默认给满分 10：按是否具备新证据/金额/强模式分级给分
+        e_hits = rule.matched_keywords.get("E", [])
+        has_e = bool(e_hits)
+        has_strong_pat = any(
+            p.pattern_id not in ("P19", "P20") and float(p.pattern_score or 0) >= 78
+            for p in rule.matched_patterns
+        )
+        if len(e_hits) >= 2 or (has_e and (rule.money or has_strong_pat)):
+            return 10.0
+        if has_e or rule.money or has_strong_pat:
+            return 7.0
+        return 4.0
 
     def _public_interest(self, rule: RuleResult, llm: LLMResult) -> float:
         cats = llm.categories or rule.matched_categories

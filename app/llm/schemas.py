@@ -18,11 +18,16 @@ SCHEMA_FIELDS = {
     "known_old_information": list, "verification_targets": list,
     "public_interest_reason": str, "one_sentence_summary": str,
     "reason_for_attention": str, "needs_human_review": bool, "confidence": (int, float),
+    "verdict": str, "supervision_target_type": str,
 }
 
 VALID_STAGES = {"E0", "E1", "E2", "E3", "E4", "E5", "EX"}
 VALID_LEVELS = {"S", "A", "B", "C", "D"}
 VALID_CATEGORIES = {f"A{i:02d}" for i in range(1, 19)}
+VALID_VERDICTS = {"ACTIONABLE", "WATCH", "TRIVIAL", "RUMOR", "NEWS_REPOST", "NOISE"}
+VALID_SUPERVISION_TARGETS = {
+    "DPP_FIGURE", "DPP_POLICY", "GOV_AGENCY", "PUBLIC_LIVELIHOOD", "NON_PUBLIC"
+}
 
 REQUIRED_STR_FIELDS = ["evidence_stage", "allegation_status", "public_interest_reason",
                        "one_sentence_summary", "reason_for_attention"]
@@ -100,6 +105,19 @@ def validate_result(data: Any) -> tuple:
         cleaned["categories"] = [c for c in cleaned["categories"] if c in VALID_CATEGORIES]
     if not cleaned["categories"]:
         cleaned["categories"] = []
+    # Phase 3 可选裁决字段：缺省允许，填写时校验枚举
+    raw_verdict = str(cleaned.get("verdict") or "").strip().upper()
+    if raw_verdict and raw_verdict not in VALID_VERDICTS:
+        errors.append(f"verdict={raw_verdict} 非法")
+        cleaned["verdict"] = ""
+    else:
+        cleaned["verdict"] = raw_verdict
+    raw_target = str(cleaned.get("supervision_target_type") or "").strip().upper()
+    if raw_target and raw_target not in VALID_SUPERVISION_TARGETS:
+        errors.append(f"supervision_target_type={raw_target} 非法")
+        cleaned["supervision_target_type"] = ""
+    else:
+        cleaned["supervision_target_type"] = raw_target
     return (len(errors) == 0, cleaned, errors)
 
 

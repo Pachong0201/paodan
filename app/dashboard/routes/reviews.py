@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from typing import Optional
+from typing import List, Optional
 
 import secrets
 from urllib.parse import urlparse
@@ -15,10 +15,11 @@ from ...workbench.review_export import (
     NoReviewedEmailsError,
     create_review_export_zip,
     normalize_export_statuses,
+    normalize_public_filter,
 )
 from ..db import connect_dashboard
-from ..queries import get_review, save_review
-from ..schemas import validate_review_input
+from ..queries import get_review, save_disclosure_review, save_review
+from ..schemas import validate_disclosure_input, validate_review_input
 from ..security_utils import _is_allowed_origin, verify_csrf
 
 router = APIRouter()
@@ -52,7 +53,36 @@ def review_post(request: Request, email_id: str,
     return {
         "email_id": email_id,
         "review_status": review.review_status,
+        "review_status_label": review.status_label,
         "updated_at": review.updated_at,
+    }
+
+
+@router.post("/emails/{email_id}/disclosure")
+def disclosure_post(request: Request, email_id: str,
+                    public_status: str = Form(...),
+                    public_evidence_note: str = Form(""),
+                    csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    try:
+        data = validate_disclosure_input(public_status, public_evidence_note)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with connect_dashboard(request.app.state.db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM emails WHERE email_id=?", (email_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="not found")
+        review = save_disclosure_review(
+            conn, email_id, data["public_status"], data["public_evidence_note"])
+        conn.commit()
+    return {
+        "email_id": email_id,
+        "public_status": review.public_status,
+        "public_status_label": review.public_status_label,
+        "public_evidence_note": review.public_evidence_note,
+        "public_checked_at": review.public_checked_at,
     }
 
 
@@ -65,6 +95,10 @@ def get_review_api(request: Request, email_id: str):
         "review_status": review.review_status,
         "editor_note": review.editor_note,
         "updated_at": review.updated_at,
+        "public_status": review.public_status,
+        "public_status_label": review.public_status_label,
+        "public_evidence_note": review.public_evidence_note,
+        "public_checked_at": review.public_checked_at,
     }
 
 
@@ -73,17 +107,23 @@ def export_reviewed(
     request: Request,
     csrf_token: Optional[str] = Form(None),
     reviewed_status: str = Form("VERIFIED"),
+    public_filter: str = Form(""),
+    email_ids: Optional[List[str]] = Form(None),
 ):
-    """把人工审核通过（VERIFIED / PRIORITY）的邮件打包为 ZIP 下载。"""
+    """把人工审核通过（VERIFIED / PRIORITY）且符合公开性条件的邮件打包为 ZIP 下载。"""
     verify_csrf(request, csrf_token)
     statuses = normalize_export_statuses([reviewed_status])
     if not statuses:
         raise HTTPException(status_code=400, detail="invalid review status for export")
+    pub_statuses = normalize_public_filter(public_filter)
+    selected_ids = [x.strip() for x in (email_ids or []) if str(x or "").strip()] or None
     try:
         zip_path, count, filename = create_review_export_zip(
             request.app.state.db_path,
             request.app.state.import_staging_root,
             statuses,
+            public_statuses=pub_statuses,
+            email_ids=selected_ids,
         )
     except NoReviewedEmailsError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

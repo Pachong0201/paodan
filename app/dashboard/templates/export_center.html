@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}第 5 步：打包导出 | 报社爆料筛选操作台{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 5 步 / 共 5 步</div>
+    <h1>打包导出精选邮件</h1>
+    <p class="page-desc">导出包为 ZIP 压缩包，内含原始 <code>.eml</code>（含附件；原文件不可用时回退正文 <code>.txt</code>）、<code>manifest.json</code> 元数据清单与 Excel 可读的 <code>reviewed_emails.csv</code>。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/disclosure">← 返回第 4 步公开性审查</a>
+  </div>
+</div>
+
+<div class="tabs" role="tablist">
+  <a class="tab {% if scope == 'RECOMMENDED' %}active{% endif %}" href="/export?scope=RECOMMENDED">
+    推荐精选（未公开 / 含新证） <span class="tab-count">{{ scope_counts.get('RECOMMENDED', 0) }}</span>
+  </a>
+  <a class="tab {% if scope == 'UNPUBLIC' %}active{% endif %}" href="/export?scope=UNPUBLIC">
+    仅纯独家（确认未公开） <span class="tab-count">{{ scope_counts.get('UNPUBLIC', 0) }}</span>
+  </a>
+  <a class="tab {% if scope == 'ALL_APPROVED' %}active{% endif %}" href="/export?scope=ALL_APPROVED">
+    全部人工复核通过 <span class="tab-count">{{ scope_counts.get('ALL_APPROVED', 0) }}</span>
+  </a>
+</div>
+
+<section class="panel">
+  {% if items %}
+  <form method="post" action="/review/export" id="export-center-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="reviewed_status" value="VERIFIED,PRIORITY">
+    <input type="hidden" name="public_filter" value="{% if scope == 'RECOMMENDED' %}RECOMMENDED{% elif scope == 'UNPUBLIC' %}UNPUBLIC{% else %}ALL{% endif %}">
+
+    <div class="export-toolbar">
+      <label class="checkbox-label">
+        <input type="checkbox" id="export-select-all" class="export-check" checked>
+        <span>全选 / 取消全选（当前已选 <strong id="export-selected-count">{{ items|length }}</strong> / {{ items|length }} 封）</span>
+      </label>
+      <button type="submit" id="export-submit-btn" class="btn-primary btn-lg">打包导出所选邮件（ZIP）</button>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>导出</th>
+            <th>级别</th>
+            <th>分数</th>
+            <th>赛道</th>
+            <th>邮件主题</th>
+            <th>复核状态</th>
+            <th>公开性结论</th>
+            <th>编辑 / 公开性备注</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for item in items %}
+          <tr>
+            <td><input type="checkbox" name="email_ids" value="{{ item.email_id }}" class="export-check export-item-checkbox" checked></td>
+            <td><span class="badge priority-{{ item.priority|lower }}">{{ item.priority }}</span></td>
+            <td class="score-num">{{ "%.0f"|format(item.final_score) }}</td>
+            <td><span class="badge track-{{ item.primary_track|lower }}">{{ track_labels.get(item.primary_track, item.primary_track) }}</span></td>
+            <td class="subject-cell"><a href="/emails/{{ item.email_id }}/reader">{{ item.subject[:100] or '(无标题)' }}</a></td>
+            <td><span class="badge review-{{ item.review_status|lower }}">{{ item.review_status_label }}</span></td>
+            <td><span class="badge pub-{{ item.public_status|lower }}">{{ item.public_status_label }}</span></td>
+            <td class="summary-cell">{{ item.public_evidence_note or item.editor_note or '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+  {% else %}
+  <div class="empty-state">
+    <strong>当前筛选范围下暂无可导出邮件</strong>
+    {% if scope != 'ALL_APPROVED' and scope_counts.get('ALL_APPROVED', 0) > 0 %}
+    已有 {{ scope_counts.get('ALL_APPROVED', 0) }} 封邮件通过了人工复核，请先到 <a href="/disclosure">第 4 步：公开性审查</a> 标记是否已公开，或切换到「全部人工复核通过」标签查看。
+    {% else %}
+    请先完成 <a href="/leads">第 3 步人工复核</a> 与 <a href="/disclosure">第 4 步公开性审查</a>。
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

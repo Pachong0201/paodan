@@ -17,7 +17,9 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, List, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
+
+from ..dashboard.view_models import PUBLIC_STATUS_LABELS
 
 
 EXPORT_STATUS_LABELS = {
@@ -25,6 +27,7 @@ EXPORT_STATUS_LABELS = {
     "PRIORITY": "重点跟进",
 }
 ALLOWED_EXPORT_STATUSES = tuple(EXPORT_STATUS_LABELS.keys())
+ALLOWED_PUBLIC_STATUSES = tuple(PUBLIC_STATUS_LABELS.keys())
 
 
 class NoReviewedEmailsError(RuntimeError):
@@ -39,6 +42,20 @@ def normalize_export_statuses(values: Iterable[str]) -> List[str]:
             if value in ALLOWED_EXPORT_STATUSES and value not in out:
                 out.append(value)
     return out
+
+
+def normalize_public_filter(raw: str) -> Optional[List[str]]:
+    val = str(raw or "").strip().upper()
+    if not val or val in ("ALL", "ALL_APPROVED"):
+        return None
+    if val == "RECOMMENDED":
+        return ["UNPUBLIC", "PARTIAL_NEW"]
+    out: List[str] = []
+    for part in val.split(","):
+        p = part.strip().upper()
+        if p in ALLOWED_PUBLIC_STATUSES and p not in out:
+            out.append(p)
+    return out or None
 
 
 def _safe_filename(name: str, fallback: str = "mail", max_len: int = 80) -> str:
@@ -60,21 +77,51 @@ def _unique_arcname(base_name: str, used: set[str]) -> str:
     return name
 
 
-def _query_export_rows(conn: sqlite3.Connection, statuses: Sequence[str]) -> List[dict]:
-    placeholders = ",".join("?" for _ in statuses)
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    try:
+        return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    except sqlite3.Error:
+        return set()
+
+
+def _query_export_rows(conn: sqlite3.Connection,
+                       statuses: Sequence[str],
+                       public_statuses: Optional[Sequence[str]] = None,
+                       email_ids: Optional[Sequence[str]] = None) -> List[dict]:
+    cols = _table_columns(conn, "dashboard_reviews")
+    has_pub = {"public_status", "public_evidence_note", "public_checked_at"}.issubset(cols)
+    pub_select = (
+        "COALESCE(dr.public_status,'UNCHECKED') AS public_status, "
+        "COALESCE(dr.public_evidence_note,'') AS public_evidence_note, "
+        "COALESCE(dr.public_checked_at,'') AS public_checked_at"
+        if has_pub else
+        "'UNCHECKED' AS public_status, '' AS public_evidence_note, '' AS public_checked_at"
+    )
+    where = [f"dr.review_status IN ({','.join('?' for _ in statuses)})"]
+    params: list = list(statuses)
+    if public_statuses and has_pub:
+        where.append(f"COALESCE(dr.public_status,'UNCHECKED') IN ({','.join('?' for _ in public_statuses)})")
+        params.extend(public_statuses)
+    if email_ids:
+        clean_ids = [str(x).strip() for x in email_ids if str(x).strip()]
+        if not clean_ids:
+            return []
+        where.append(f"e.email_id IN ({','.join('?' for _ in clean_ids)})")
+        params.extend(clean_ids)
     sql = f"""
         SELECT e.email_id, e.subject, e.body_text, e.source_path, e.raw_sha256,
                s.priority, s.final_score, s.primary_track,
-               dr.review_status, dr.editor_note, dr.reviewed_at, dr.updated_at
+               dr.review_status, dr.editor_note, dr.reviewed_at, dr.updated_at,
+               {pub_select}
         FROM dashboard_reviews dr
         JOIN emails e ON e.email_id=dr.email_id
         LEFT JOIN scores s ON s.email_id=e.email_id
-        WHERE dr.review_status IN ({placeholders})
+        WHERE {' AND '.join(where)}
         ORDER BY CASE COALESCE(s.priority,'D')
                    WHEN 'S' THEN 5 WHEN 'A' THEN 4 WHEN 'B' THEN 3 WHEN 'C' THEN 2 ELSE 1 END DESC,
                  COALESCE(s.final_score,0) DESC, e.processed_at DESC
     """
-    return [dict(r) for r in conn.execute(sql, tuple(statuses)).fetchall()]
+    return [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
 
 
 def count_exportable_emails(conn: sqlite3.Connection, statuses: Iterable[str]) -> int:
@@ -117,15 +164,18 @@ def _resolve_source_eml(row: dict, staging_root: Path, db_path: str | Path) -> P
 
 def create_review_export_zip(db_path: str | Path,
                              staging_root: str | Path,
-                             statuses: Iterable[str]) -> Tuple[str, int, str]:
+                             statuses: Iterable[str],
+                             public_statuses: Optional[Sequence[str]] = None,
+                             email_ids: Optional[Sequence[str]] = None) -> Tuple[str, int, str]:
     """生成审核通过邮件 ZIP，返回 (zip_path, item_count, download_filename)。"""
     normalized = normalize_export_statuses(statuses)
     if not normalized:
         raise ValueError("no valid review status")
+    norm_pub = [p.strip().upper() for p in (public_statuses or []) if p.strip().upper() in ALLOWED_PUBLIC_STATUSES] or None
     conn = sqlite3.connect(str(db_path), timeout=10)
     conn.row_factory = sqlite3.Row
     try:
-        rows = _query_export_rows(conn, normalized)
+        rows = _query_export_rows(conn, normalized, public_statuses=norm_pub, email_ids=email_ids)
     finally:
         conn.close()
     if not rows:
@@ -139,13 +189,18 @@ def create_review_export_zip(db_path: str | Path,
     csv_buf = io.StringIO()
     writer = csv.writer(csv_buf)
     writer.writerow(["email_id", "subject", "priority", "final_score", "primary_track",
-                     "review_status", "reviewed_at", "editor_note", "archive_name"])
+                     "review_status", "public_status", "public_status_label", "public_checked_at",
+                     "public_evidence_note", "reviewed_at", "editor_note", "archive_name"])
 
     try:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for idx, row in enumerate(rows, start=1):
                 email_id = str(row.get("email_id") or "")
                 subject = str(row.get("subject") or "")
+                pub_status = str(row.get("public_status") or "UNCHECKED")
+                pub_label = PUBLIC_STATUS_LABELS.get(pub_status, pub_status)
+                pub_note = str(row.get("public_evidence_note") or "")
+                pub_checked = str(row.get("public_checked_at") or "")
                 source_eml = _resolve_source_eml(row, staging_root, db_path)
                 base_subject = _safe_filename(subject or f"email_{email_id}", fallback=f"email_{idx}")
                 if source_eml is not None:
@@ -169,6 +224,10 @@ def create_review_export_zip(db_path: str | Path,
                     "final_score": float(row.get("final_score") or 0.0),
                     "primary_track": str(row.get("primary_track") or "NONE"),
                     "review_status": str(row.get("review_status") or ""),
+                    "public_status": pub_status,
+                    "public_status_label": pub_label,
+                    "public_evidence_note": pub_note,
+                    "public_checked_at": pub_checked,
                     "reviewed_at": str(row.get("reviewed_at") or ""),
                     "editor_note": str(row.get("editor_note") or ""),
                     "archive_name": arc,
@@ -177,13 +236,15 @@ def create_review_export_zip(db_path: str | Path,
                 })
                 writer.writerow([email_id, subject, row.get("priority") or "D",
                                  row.get("final_score") or 0.0, row.get("primary_track") or "NONE",
-                                 row.get("review_status") or "", row.get("reviewed_at") or "",
+                                 row.get("review_status") or "", pub_status, pub_label, pub_checked,
+                                 pub_note, row.get("reviewed_at") or "",
                                  row.get("editor_note") or "", arc])
 
             manifest = {
                 "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "statuses": normalized,
                 "status_labels": [EXPORT_STATUS_LABELS[s] for s in normalized],
+                "public_statuses": norm_pub or list(ALLOWED_PUBLIC_STATUSES),
                 "item_count": len(manifest_items),
                 "items": manifest_items,
             }
@@ -191,13 +252,14 @@ def create_review_export_zip(db_path: str | Path,
             zf.writestr("reviewed_emails.csv", csv_buf.getvalue().encode("utf-8-sig"))
             zf.writestr(
                 "README.txt",
-                ("Paodan 人工审核通过邮件导出包\n"
+                ("Paodan 报社精选线索邮件导出包\n"
                  "===============================\n\n"
-                 "打包状态：" + "、".join(EXPORT_STATUS_LABELS[s] for s in normalized) + "\n"
+                 "打包复核状态：" + "、".join(EXPORT_STATUS_LABELS[s] for s in normalized) + "\n"
+                 "公开性筛选：" + ("、".join(PUBLIC_STATUS_LABELS[s] for s in norm_pub) if norm_pub else "全部") + "\n"
                  f"邮件数量：{len(manifest_items)}\n\n"
                  "目录说明：\n"
-                 "- manifest.json：审核与评分元数据\n"
-                 "- reviewed_emails.csv：Excel 可读清单\n"
+                 "- manifest.json：复核、公开性审查与评分元数据\n"
+                 "- reviewed_emails.csv：Excel 可读清单（含公开性结论与编辑备注）\n"
                  "- *.eml：原始邮件（含附件）；原始文件不可用时为 *.txt 正文回退\n").encode("utf-8"))
     except Exception:
         try:

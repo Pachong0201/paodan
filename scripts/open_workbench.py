@@ -57,18 +57,22 @@ def main() -> int:
     from app.config import DB_PATH
 
     cfg = load_dashboard_config()
-    if not Path(DB_PATH).exists():
-        print("启动失败：未找到 paodan 数据库")
-        return 1
-    Database(DB_PATH).close()
+    db_path = Path(DB_PATH)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if not db_path.exists():
+        print("首次启动：正在初始化本地数据库...")
+    Database(db_path).close()
     port = _free_port(cfg.port)
     url = f"http://127.0.0.1:{port}"
-    print("Paodan V5.0.2 Local Workbench")
-    print(url)
+    print("============================================")
+    print("报社爆料筛选操作台 (Paodan Local Workbench)")
+    print(f"访问地址: {url}")
+    print("提示: 保持此窗口开启，关闭窗口即停止服务。")
+    print("============================================")
     _open_browser(url)
     import uvicorn
     try:
-        uvicorn.run(create_app(DB_PATH), host=cfg.host, port=port, log_level="warning")
+        uvicorn.run(create_app(db_path), host=cfg.host, port=port, log_level="warning")
     except KeyboardInterrupt:
         pass
     return 0

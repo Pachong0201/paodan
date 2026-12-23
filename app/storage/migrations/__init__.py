@@ -13,7 +13,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PIPELINE_VERSION = "4.1.1"
 
 
@@ -333,6 +333,15 @@ def migration_005_v500_workbench(conn: sqlite3.Connection) -> None:
     _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_job_items_job ON job_items(job_id)")
 
 
+def migration_006_v510_disclosure(conn: sqlite3.Connection) -> None:
+    """V5.1: dashboard_reviews 增加公开性审查字段。"""
+    _add_column(conn, "dashboard_reviews", "public_status", "TEXT NOT NULL DEFAULT 'UNCHECKED'")
+    _add_column(conn, "dashboard_reviews", "public_evidence_note", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "public_checked_at", "TEXT")
+    _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_dashboard_reviews_public_status "
+                      "ON dashboard_reviews(public_status)")
+
+
 @dataclass
 class Migration:
     version: int
@@ -346,6 +355,7 @@ MIGRATIONS: List[Migration] = [
     Migration(3, "V4.1.1 deduplicate child tables and add analysis hashes", migration_003_v411_hardening),
     Migration(4, "V4.2 dashboard reviews and query indexes", migration_004_v420_dashboard),
     Migration(5, "V5.0 workbench import/job/reader tables", migration_005_v500_workbench),
+    Migration(6, "V5.1 public disclosure review columns on dashboard_reviews", migration_006_v510_disclosure),
 ]
 
 

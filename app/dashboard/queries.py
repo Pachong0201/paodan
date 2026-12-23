@@ -19,16 +19,21 @@ from .privacy import dashboard_safe_list, dashboard_safe_text
 from .view_models import (
     AttachmentInfo,
     DashboardStats,
+    DisclosureReviewItem,
     EmailDetail,
     EmailListItem,
     NamedChannelInfo,
     PRIORITY_RANK,
+    PUBLIC_STATUS_LABELS,
     ReviewState,
     REVIEW_STATUS_LABELS,
     TRACK_LABELS,
+    category_label,
 )
+from ..scoring.known_news_matcher import KnownNewsMatcher
 
 REVIEW_STATUSES = set(REVIEW_STATUS_LABELS.keys())
+PUBLIC_STATUSES = set(PUBLIC_STATUS_LABELS.keys())
 SAFE_ENTITY_TYPES = {
     "TARGET", "PUBLIC_PERSON", "PUBLIC_ORGANIZATION",
     "ORGANIZATION", "COMPANY", "GOVERNMENT_AGENCY",
@@ -141,6 +146,14 @@ def _build_list_sql(filters: Dict[str, Any], for_review: bool = False) -> tuple[
     if filters.get("review_status"):
         where.append("COALESCE(dr.review_status,'UNREVIEWED')=?")
         params.append(filters["review_status"])
+    if filters.get("review_statuses"):
+        rs_list = [str(s).upper() for s in filters["review_statuses"] if s]
+        if rs_list:
+            where.append("COALESCE(dr.review_status,'UNREVIEWED') IN (%s)" % ",".join("?" * len(rs_list)))
+            params.extend(rs_list)
+    if filters.get("public_status"):
+        where.append("COALESCE(dr.public_status,'UNCHECKED')=?")
+        params.append(filters["public_status"])
     if filters.get("date_from_utc"):
         where.append("e.processed_at >= ?")
         params.append(filters["date_from_utc"])
@@ -166,6 +179,9 @@ def _build_list_sql(filters: Dict[str, Any], for_review: bool = False) -> tuple[
                sc.priority, sc.final_score, sc.primary_track, sc.unified_json,
                rq.summary_zh, rq.verification_targets,
                dr.review_status, dr.editor_note, dr.reviewed_at, dr.updated_at, dr.created_at,
+               COALESCE(dr.public_status,'UNCHECKED') AS public_status,
+               COALESCE(dr.public_evidence_note,'') AS public_evidence_note,
+               COALESCE(dr.public_checked_at,'') AS public_checked_at,
                ll.llm_json,
                CASE WHEN rq.email_id IS NOT NULL THEN 1 ELSE 0 END AS in_review
         FROM emails e
@@ -203,6 +219,7 @@ def _row_to_list_item(row: sqlite3.Row) -> EmailListItem:
     unified = safe_json_loads(row["unified_json"], {})
     pol_cats, gov_cats = _categories_from_unified(unified)
     status = str(row["review_status"] or "UNREVIEWED")
+    pub_status = str(row["public_status"] or "UNCHECKED")
     return EmailListItem(
         email_id=str(row["email_id"]),
         subject=dashboard_safe_text(row["subject"] or ""),
@@ -216,6 +233,10 @@ def _row_to_list_item(row: sqlite3.Row) -> EmailListItem:
         review_status_label=REVIEW_STATUS_LABELS.get(status, status),
         processed_at=str(row["processed_at"] or ""),
         in_system_review_queue=bool(row["in_review"]),
+        public_status=pub_status,
+        public_status_label=PUBLIC_STATUS_LABELS.get(pub_status, pub_status),
+        public_evidence_note=dashboard_safe_text(row["public_evidence_note"] or ""),
+        editor_note=dashboard_safe_text(row["editor_note"] or ""),
     )
 
 
@@ -451,13 +472,26 @@ def get_email_detail(conn: sqlite3.Connection, email_id: str) -> Optional[EmailD
 
     status = "UNREVIEWED"
     note = ""
+    pub_status = "UNCHECKED"
+    pub_note = ""
+    pub_checked = ""
     if dr:
         status = str(dr["review_status"] or "UNREVIEWED")
         note = str(dr["editor_note"] or "")
+        dr_keys = dr.keys()
+        if "public_status" in dr_keys:
+            pub_status = str(dr["public_status"] or "UNCHECKED")
+        if "public_evidence_note" in dr_keys:
+            pub_note = str(dr["public_evidence_note"] or "")
+        if "public_checked_at" in dr_keys:
+            pub_checked = str(dr["public_checked_at"] or "")
     review = ReviewState(email_id=eid, review_status=status, editor_note=note,
                          reviewed_at=str(dr["reviewed_at"] or "") if dr else "",
                          updated_at=str(dr["updated_at"] or "") if dr else "",
-                         created_at=str(dr["created_at"] or "") if dr else "")
+                         created_at=str(dr["created_at"] or "") if dr else "",
+                         public_status=pub_status,
+                         public_evidence_note=pub_note,
+                         public_checked_at=pub_checked)
 
     return EmailDetail(
         email_id=eid,
@@ -491,12 +525,13 @@ def get_email_detail(conn: sqlite3.Connection, email_id: str) -> Optional[EmailD
 
 
 # ---------------------------------------------------------------------------
-# Review
+# Review & Disclosure
 # ---------------------------------------------------------------------------
 def get_review(conn: sqlite3.Connection, email_id: str) -> ReviewState:
     dr = conn.execute("SELECT * FROM dashboard_reviews WHERE email_id=?", (email_id,)).fetchone()
     if dr is None:
         return ReviewState(email_id=email_id)
+    dr_keys = dr.keys()
     return ReviewState(
         email_id=email_id,
         review_status=str(dr["review_status"] or "UNREVIEWED"),
@@ -504,13 +539,16 @@ def get_review(conn: sqlite3.Connection, email_id: str) -> ReviewState:
         reviewed_at=str(dr["reviewed_at"] or ""),
         updated_at=str(dr["updated_at"] or ""),
         created_at=str(dr["created_at"] or ""),
+        public_status=str(dr["public_status"] or "UNCHECKED") if "public_status" in dr_keys else "UNCHECKED",
+        public_evidence_note=str(dr["public_evidence_note"] or "") if "public_evidence_note" in dr_keys else "",
+        public_checked_at=str(dr["public_checked_at"] or "") if "public_checked_at" in dr_keys else "",
     )
 
 
 def save_review(conn: sqlite3.Connection, email_id: str, review_status: str,
                 editor_note: str) -> ReviewState:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    # 原子 UPSERT：并发 POST 不会因先查后写产生 UNIQUE 冲突。
+    # 原子 UPSERT：并发 POST 不会因先查后写产生 UNIQUE 冲突；不覆盖已有公开性审查字段。
     conn.execute(
         """INSERT INTO dashboard_reviews
            (email_id, review_status, editor_note, reviewed_at, updated_at, created_at)
@@ -522,6 +560,361 @@ def save_review(conn: sqlite3.Connection, email_id: str, review_status: str,
              updated_at=excluded.updated_at""",
         (email_id, review_status, editor_note, now, now, now))
     return get_review(conn, email_id)
+
+
+def save_disclosure_review(conn: sqlite3.Connection, email_id: str,
+                           public_status: str, public_evidence_note: str) -> ReviewState:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # 原子 UPSERT：只更新公开性审查字段，保留现有 review_status 和 editor_note。
+    conn.execute(
+        """INSERT INTO dashboard_reviews
+           (email_id, review_status, editor_note, reviewed_at, updated_at, created_at,
+            public_status, public_evidence_note, public_checked_at)
+           VALUES (?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(email_id) DO UPDATE SET
+             public_status=excluded.public_status,
+             public_evidence_note=excluded.public_evidence_note,
+             public_checked_at=excluded.public_checked_at,
+             updated_at=excluded.updated_at""",
+        (email_id, "PRIORITY", "", now, now, now,
+         public_status, public_evidence_note, now))
+    return get_review(conn, email_id)
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def get_workflow_counts(conn: sqlite3.Connection) -> Dict[str, int]:
+    """轻量汇总 5 步导航徽章与首页智能引导计数。"""
+    def one(sql: str, params: tuple = ()) -> int:
+        try:
+            row = conn.execute(sql, params).fetchone()
+            return int(row[0] or 0) if row else 0
+        except sqlite3.Error:
+            return 0
+
+    ready_import_files = 0
+    if _table_exists(conn, "import_batches"):
+        ready_import_files = one(
+            "SELECT COALESCE(SUM(accepted_files), 0) FROM import_batches "
+            "WHERE status='READY' AND accepted_files > 0"
+        )
+    active_jobs = 0
+    if _table_exists(conn, "analysis_jobs"):
+        active_jobs = one(
+            "SELECT COUNT(*) FROM analysis_jobs "
+            "WHERE status IN ('PENDING','RUNNING','CANCEL_REQUESTED')"
+        )
+    pending_review = one(
+        """SELECT COUNT(*) FROM emails e
+           JOIN scores sc ON sc.email_id=e.email_id
+           LEFT JOIN dashboard_reviews dr ON dr.email_id=e.email_id
+           WHERE sc.priority IN ('S','A','B')
+             AND COALESCE(dr.review_status,'UNREVIEWED') IN ('UNREVIEWED','VERIFY')"""
+    )
+    approved_total = one(
+        """SELECT COUNT(*) FROM dashboard_reviews dr
+           JOIN emails e ON e.email_id=dr.email_id
+           WHERE dr.review_status IN ('PRIORITY','VERIFIED')"""
+    )
+    pending_disclosure = one(
+        """SELECT COUNT(*) FROM dashboard_reviews dr
+           JOIN emails e ON e.email_id=dr.email_id
+           WHERE dr.review_status IN ('PRIORITY','VERIFIED')
+             AND COALESCE(dr.public_status,'UNCHECKED')='UNCHECKED'"""
+    )
+    ready_export = one(
+        """SELECT COUNT(*) FROM dashboard_reviews dr
+           JOIN emails e ON e.email_id=dr.email_id
+           WHERE dr.review_status IN ('PRIORITY','VERIFIED')
+             AND COALESCE(dr.public_status,'UNCHECKED') IN ('UNPUBLIC','PARTIAL_NEW')"""
+    )
+    public_old_count = one(
+        """SELECT COUNT(*) FROM dashboard_reviews dr
+           JOIN emails e ON e.email_id=dr.email_id
+           WHERE dr.review_status IN ('PRIORITY','VERIFIED')
+             AND dr.public_status='PUBLIC_OLD'"""
+    )
+    return {
+        "ready_import_files": ready_import_files,
+        "active_jobs": active_jobs,
+        "pending_review": pending_review,
+        "approved_total": approved_total,
+        "pending_disclosure": pending_disclosure,
+        "ready_export": ready_export,
+        "public_old_count": public_old_count,
+    }
+
+
+def _extract_safe_entities_for_disclosure(unified: Any, rule_json: Any) -> tuple[list[str], list[str], list[str], list[str]]:
+    """返回 (companies, projects, persons_for_match_only, safe_display_entities)。"""
+    companies: List[str] = []
+    projects: List[str] = []
+    persons_match: List[str] = []
+    safe_entities: List[str] = []
+
+    def _visit(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        typ = str(item.get("type") or "").upper()
+        txt = str(item.get("text") or "").strip()
+        if not txt:
+            return
+        if typ in ("COMPANY", "ORGANIZATION", "GOVERNMENT_AGENCY", "POLITICAL_PARTY"):
+            if txt not in companies:
+                companies.append(txt)
+        elif typ == "PROJECT":
+            if txt not in projects:
+                projects.append(txt)
+        elif typ == "PERSON":
+            if txt not in persons_match:
+                persons_match.append(txt)
+        if typ in SAFE_ENTITY_TYPES and _entity_text_safe(txt):
+            safe = dashboard_safe_text(txt)
+            if safe and safe not in safe_entities:
+                safe_entities.append(safe)
+
+    if isinstance(unified, dict):
+        for it in (unified.get("entities") or []):
+            _visit(it)
+    if isinstance(rule_json, dict):
+        for it in (rule_json.get("entities") or []):
+            _visit(it)
+    return companies, projects, persons_match, safe_entities
+
+
+def _build_disclosure_search_query(safe_subject: str, safe_entities: List[str],
+                                   pol_cats: List[str], gov_cats: List[str]) -> str:
+    import re
+    parts: List[str] = []
+    subj = (safe_subject or "").strip()
+    if subj:
+        cleaned = re.sub(r"\[REDACTED[^\]]*\]", " ", subj)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if cleaned:
+            parts.append(cleaned[:36])
+    for ent in safe_entities[:3]:
+        if ent and ent not in parts and "[" not in ent:
+            parts.append(ent)
+    if len(parts) < 2:
+        for cid in (pol_cats + gov_cats)[:2]:
+            lbl = category_label(cid)
+            name = lbl.split(" ", 1)[1] if " " in lbl else lbl
+            if name and name not in parts:
+                parts.append(name[:10])
+    return dashboard_safe_text(" ".join(parts).strip()[:100])
+
+
+def list_disclosure_queue(conn: sqlite3.Connection,
+                          public_filter: str = "ALL",
+                          q: str = "",
+                          page: int = 1,
+                          page_size: int = 30) -> tuple[List[DisclosureReviewItem], int, Dict[str, int]]:
+    """第 4 步：仅针对人工复核通过（PRIORITY/VERIFIED）的邮件做离线公开性预检与审查。"""
+    pub_filter = str(public_filter or "ALL").strip().upper()
+    if pub_filter not in ("ALL", *PUBLIC_STATUSES):
+        pub_filter = "ALL"
+
+    base_rows = conn.execute(
+        """SELECT e.email_id, e.subject, e.processed_at,
+                  sc.priority, sc.final_score, sc.primary_track, sc.unified_json,
+                  rq.summary_zh,
+                  dr.review_status, dr.editor_note,
+                  COALESCE(dr.public_status,'UNCHECKED') AS public_status,
+                  COALESCE(dr.public_evidence_note,'') AS public_evidence_note,
+                  COALESCE(dr.public_checked_at,'') AS public_checked_at,
+                  ll.llm_json,
+                  rm.result_json
+           FROM dashboard_reviews dr
+           JOIN emails e ON e.email_id=dr.email_id
+           LEFT JOIN scores sc ON sc.email_id=e.email_id
+           LEFT JOIN review_queue rq ON rq.email_id=e.email_id
+           LEFT JOIN llm_results ll ON ll.email_id=e.email_id
+           LEFT JOIN rule_matches rm ON rm.email_id=e.email_id
+           WHERE dr.review_status IN ('PRIORITY','VERIFIED')
+           ORDER BY CASE COALESCE(dr.public_status,'UNCHECKED')
+                      WHEN 'UNCHECKED' THEN 0
+                      WHEN 'PARTIAL_NEW' THEN 1
+                      WHEN 'UNPUBLIC' THEN 2
+                      ELSE 3 END,
+                    CASE COALESCE(sc.priority,'D')
+                      WHEN 'S' THEN 5 WHEN 'A' THEN 4 WHEN 'B' THEN 3 WHEN 'C' THEN 2 ELSE 1 END DESC,
+                    COALESCE(sc.final_score,0) DESC, e.processed_at DESC"""
+    ).fetchall()
+
+    counts: Dict[str, int] = {
+        "ALL": len(base_rows),
+        "UNCHECKED": 0,
+        "UNPUBLIC": 0,
+        "PARTIAL_NEW": 0,
+        "PUBLIC_OLD": 0,
+    }
+    for r in base_rows:
+        ps = str(r["public_status"] or "UNCHECKED")
+        if ps in counts:
+            counts[ps] += 1
+
+    search = str(q or "").strip().lower()
+    matcher = KnownNewsMatcher()
+    filtered_rows = []
+    for r in base_rows:
+        ps = str(r["public_status"] or "UNCHECKED")
+        if pub_filter != "ALL" and ps != pub_filter:
+            continue
+        if search:
+            subj = str(r["subject"] or "").lower()
+            summ = str(_summary_from_row(r) or "").lower()
+            note = str(r["editor_note"] or "").lower()
+            if search not in subj and search not in summ and search not in note:
+                continue
+        filtered_rows.append(r)
+
+    total = len(filtered_rows)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = max(1, min(page, total_pages))
+    slice_rows = filtered_rows[(page - 1) * page_size: page * page_size]
+
+    items: List[DisclosureReviewItem] = []
+    for r in slice_rows:
+        unified = safe_json_loads(r["unified_json"], {})
+        if not isinstance(unified, dict):
+            unified = {}
+        llm_json = safe_json_loads(r["llm_json"], {})
+        if not isinstance(llm_json, dict):
+            llm_json = {}
+        rule_json = safe_json_loads(r["result_json"], {})
+        if not isinstance(rule_json, dict):
+            rule_json = {}
+
+        pol_cats, gov_cats = _categories_from_unified(unified)
+        companies, projects, persons_match, safe_entities = _extract_safe_entities_for_disclosure(unified, rule_json)
+        match_res = matcher.match(persons=persons_match, companies=companies, projects=projects)
+        known_hits: List[Dict[str, str]] = []
+        for ev in (match_res.get("matched_events") or [])[:5]:
+            events_txt = "、".join(str(x) for x in (ev.get("events") or []))
+            known_hits.append({
+                "date": dashboard_safe_text(ev.get("date") or ""),
+                "events": dashboard_safe_text(events_txt),
+                "outcome": dashboard_safe_text(ev.get("outcome") or ""),
+                "matched_keys": dashboard_safe_text("、".join(str(x) for x in (ev.get("matched_keys") or [])
+                                                              if "[" not in dashboard_safe_text(x))),
+            })
+
+        old_signals: List[str] = []
+        for x in (unified.get("old_news") or []):
+            s = dashboard_safe_text(x)
+            if s and s not in old_signals:
+                old_signals.append(s)
+        for x in (llm_json.get("known_old_information") or []):
+            s = dashboard_safe_text(x)
+            if s and s not in old_signals:
+                old_signals.append(s)
+
+        risk_flags = [str(x) for x in (unified.get("risk_flags") or [])]
+        if "N05" in risk_flags:
+            old_signals.append("命中反向结果规则（N05：不起诉/无罪/查无不法）")
+        if "N08" in risk_flags:
+            old_signals.append("命中旧闻转发规则（N08：无新增证据）")
+        if "LLM_CAP_NEWS_REPOST" in risk_flags or str(llm_json.get("verdict") or "").upper() == "NEWS_REPOST":
+            old_signals.append("AI 提示可能为公开新闻转载")
+        if rule_json.get("ex_present"):
+            old_signals.append("正文包含司法/调查反向结果词（EX）")
+        if rule_json.get("no_new_evidence"):
+            old_signals.append("规则判定未见新增证据")
+
+        stage = str(llm_json.get("evidence_stage") or unified.get("evidence_stage") or "")
+        if stage == "EX" and "证据阶段为 EX（反向结果）" not in old_signals:
+            old_signals.append("证据阶段为 EX（反向结果）")
+
+        new_signals: List[str] = []
+        for x in (unified.get("new_information") or []) + (llm_json.get("new_information") or []):
+            s = dashboard_safe_text(x)
+            if s and s not in new_signals:
+                new_signals.append(s)
+
+        safe_subj = dashboard_safe_text(r["subject"] or "")
+        status = str(r["review_status"] or "UNREVIEWED")
+        ps = str(r["public_status"] or "UNCHECKED")
+        query_str = _build_disclosure_search_query(safe_subj, safe_entities, pol_cats, gov_cats)
+
+        items.append(DisclosureReviewItem(
+            email_id=str(r["email_id"]),
+            subject=safe_subj,
+            priority=str(r["priority"] or "D"),
+            final_score=float(r["final_score"] or 0.0),
+            primary_track=str(r["primary_track"] or "NONE"),
+            political_categories=pol_cats,
+            governance_categories=gov_cats,
+            summary=dashboard_safe_text(_summary_from_row(r)),
+            review_status=status,
+            review_status_label=REVIEW_STATUS_LABELS.get(status, status),
+            editor_note=dashboard_safe_text(r["editor_note"] or ""),
+            public_status=ps,
+            public_status_label=PUBLIC_STATUS_LABELS.get(ps, ps),
+            public_evidence_note=dashboard_safe_text(r["public_evidence_note"] or ""),
+            public_checked_at=str(r["public_checked_at"] or ""),
+            processed_at=str(r["processed_at"] or ""),
+            evidence_stage=stage,
+            old_news_signals=old_signals[:8],
+            new_info_signals=new_signals[:6],
+            known_case_hits=known_hits,
+            search_query=query_str,
+            has_public_warning=bool(known_hits or old_signals),
+        ))
+
+    return items, total, counts
+
+
+def list_export_candidates(conn: sqlite3.Connection,
+                           scope: str = "RECOMMENDED") -> tuple[List[EmailListItem], Dict[str, int]]:
+    """第 5 步：按公开性审查结果筛选可导出精选邮件。"""
+    scope_norm = str(scope or "RECOMMENDED").strip().upper()
+    if scope_norm not in ("RECOMMENDED", "UNPUBLIC", "ALL_APPROVED"):
+        scope_norm = "RECOMMENDED"
+
+    def _cnt(extra_where: str = "") -> int:
+        row = conn.execute(
+            f"""SELECT COUNT(*) FROM dashboard_reviews dr
+                JOIN emails e ON e.email_id=dr.email_id
+                WHERE dr.review_status IN ('PRIORITY','VERIFIED') {extra_where}"""
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
+
+    scope_counts = {
+        "RECOMMENDED": _cnt("AND COALESCE(dr.public_status,'UNCHECKED') IN ('UNPUBLIC','PARTIAL_NEW')"),
+        "UNPUBLIC": _cnt("AND COALESCE(dr.public_status,'UNCHECKED')='UNPUBLIC'"),
+        "ALL_APPROVED": _cnt(""),
+    }
+
+    extra_sql = ""
+    if scope_norm == "RECOMMENDED":
+        extra_sql = "AND COALESCE(dr.public_status,'UNCHECKED') IN ('UNPUBLIC','PARTIAL_NEW')"
+    elif scope_norm == "UNPUBLIC":
+        extra_sql = "AND COALESCE(dr.public_status,'UNCHECKED')='UNPUBLIC'"
+
+    rows = conn.execute(
+        f"""SELECT e.email_id, e.subject, e.processed_at,
+                   sc.priority, sc.final_score, sc.primary_track, sc.unified_json,
+                   rq.summary_zh, rq.verification_targets,
+                   dr.review_status, dr.editor_note, dr.reviewed_at, dr.updated_at, dr.created_at,
+                   COALESCE(dr.public_status,'UNCHECKED') AS public_status,
+                   COALESCE(dr.public_evidence_note,'') AS public_evidence_note,
+                   COALESCE(dr.public_checked_at,'') AS public_checked_at,
+                   ll.llm_json,
+                   CASE WHEN rq.email_id IS NOT NULL THEN 1 ELSE 0 END AS in_review
+            FROM dashboard_reviews dr
+            JOIN emails e ON e.email_id=dr.email_id
+            LEFT JOIN scores sc ON sc.email_id=e.email_id
+            LEFT JOIN review_queue rq ON rq.email_id=e.email_id
+            LEFT JOIN llm_results ll ON ll.email_id=e.email_id
+            WHERE dr.review_status IN ('PRIORITY','VERIFIED') {extra_sql}
+            ORDER BY {PRIORITY_CASE} DESC, COALESCE(sc.final_score,0) DESC, e.processed_at DESC"""
+    ).fetchall()
+    return [_row_to_list_item(r) for r in rows], scope_counts
 
 
 def get_categories() -> List[str]:

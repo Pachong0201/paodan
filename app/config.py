@@ -6,19 +6,26 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env", override=False)
+from .paths import bundle_root, bundled_known_cases_path, user_data_root
+
+ROOT = bundle_root()
+APP_DATA_ROOT = user_data_root()
+load_dotenv(APP_DATA_ROOT / ".env", override=False)
+if APP_DATA_ROOT != ROOT:
+    load_dotenv(ROOT / ".env", override=False)
 
 CONFIG_DIR = ROOT / "config"
 NEWS_SIGNAL_DIR = Path(os.getenv("NEWS_SIGNAL_DIR", CONFIG_DIR / "news_signal"))
-DATA_DIR = ROOT / "data"
+DATA_DIR = APP_DATA_ROOT / "data"
 INBOX_DIR = DATA_DIR / "inbox"
 PROCESSED_DIR = DATA_DIR / "processed"
 REPORTS_DIR = DATA_DIR / "reports"
 DB_PATH = Path(os.getenv("SCREENING_DB", DATA_DIR / "news_screening.db"))
-LOG_DIR = ROOT / "logs"
+LOG_DIR = APP_DATA_ROOT / "logs"
 LOG_FILE = LOG_DIR / "app.log"
-KNOWN_CASES_FILE = Path(os.getenv("KNOWN_CASES_FILE", DATA_DIR / "known_cases.jsonl"))
+_USER_KNOWN_CASES = DATA_DIR / "known_cases.jsonl"
+_DEFAULT_KNOWN_CASES = _USER_KNOWN_CASES if _USER_KNOWN_CASES.exists() else bundled_known_cases_path()
+KNOWN_CASES_FILE = Path(os.getenv("KNOWN_CASES_FILE", _DEFAULT_KNOWN_CASES))
 PERSON_ALIASES_FILE = CONFIG_DIR / "news_signal" / "person_aliases.yaml"
 
 for _d in (DATA_DIR, INBOX_DIR, PROCESSED_DIR, REPORTS_DIR, LOG_DIR):

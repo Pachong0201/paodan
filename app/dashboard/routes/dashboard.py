@@ -10,9 +10,21 @@ from fastapi.responses import HTMLResponse
 
 from ..config import load_dashboard_config
 from ..db import connect_dashboard
-from ..queries import get_dashboard_stats, list_emails, list_review_queue
+from ..queries import (
+    get_dashboard_stats,
+    get_workflow_counts,
+    list_disclosure_queue,
+    list_emails,
+    list_export_candidates,
+    list_review_queue,
+)
 from ..schemas import normalize_search
-from ..view_models import PRIORITY_RANK, REVIEW_STATUS_LABELS, TRACK_LABELS
+from ..view_models import (
+    PRIORITY_RANK,
+    PUBLIC_STATUS_LABELS,
+    REVIEW_STATUS_LABELS,
+    TRACK_LABELS,
+)
 from ...workbench.job_repository import WorkbenchRepository
 from ...workbench.llm_profiles import load_llm_profiles, profile_status
 from ...workbench.review_export import count_exportable_emails
@@ -33,7 +45,8 @@ def _parse_priorities(values: List[str]) -> List[str]:
 
 def _page_context(request: Request, filters: Dict[str, Any], page: int,
                   page_size: int, days: int, total: int, items: list,
-                  page_title: str = "首页") -> Dict[str, Any]:
+                  page_title: str = "总览",
+                  workflow_counts: Dict[str, int] | None = None) -> Dict[str, Any]:
     total_pages = max(1, (total + page_size - 1) // page_size)
     page = max(1, min(page, total_pages))
     return {
@@ -45,8 +58,11 @@ def _page_context(request: Request, filters: Dict[str, Any], page: int,
         "total_pages": total_pages,
         "items": items,
         "review_statuses": REVIEW_STATUS_LABELS,
+        "public_statuses": PUBLIC_STATUS_LABELS,
         "track_labels": TRACK_LABELS,
         "page_title": page_title,
+        "workflow_counts": workflow_counts or {},
+        "csrf_token": request.app.state.csrf_token,
     }
 
 
@@ -83,12 +99,70 @@ def _common_params(request: Request, days_default: int, timezone_name: str = "As
         "track": str(qp.get("track") or "").upper(),
         "category": str(qp.get("category") or "").strip().upper(),
         "review_status": str(qp.get("review_status") or "").upper(),
+        "public_status": str(qp.get("public_status") or "").upper(),
         "date_from": date_from,
         "date_to": date_to,
         "date_from_utc": date_from_utc,
         "date_to_utc": date_to_utc,
         "q": normalize_search(qp.get("q") or ""),
         "days": "all" if days is None else str(days),
+    }
+
+
+def _compute_next_step(wf: Dict[str, int], ready_import, active_job) -> Dict[str, str]:
+    if active_job is not None:
+        return {
+            "step": "2",
+            "title": "正在进行一站式邮件评分",
+            "desc": "系统正在逐封解析、双轨评分与过滤噪声，完成后即可进入人工复核。",
+            "cta": "查看实时进度",
+            "url": f"/jobs/{active_job['job_id']}",
+            "kind": "job",
+        }
+    if ready_import is not None:
+        cnt = int(ready_import.get("accepted_files") or 0)
+        return {
+            "step": "2",
+            "title": f"有 {cnt} 封已上传邮件等待评分",
+            "desc": "点击右侧按钮即可一键启动双轨筛选与评分，过程可在评分中心实时查看。",
+            "cta": "立即开始评分",
+            "url": "/jobs",
+            "kind": "start_job",
+        }
+    if wf.get("pending_review", 0) > 0:
+        return {
+            "step": "3",
+            "title": f"有 {wf['pending_review']} 封高价值邮件待人工复核",
+            "desc": "请逐封阅读原文与核查建议，通过复核的线索将自动进入第 4 步公开性审查。",
+            "cta": "前往人工复核",
+            "url": "/leads",
+            "kind": "link",
+        }
+    if wf.get("pending_disclosure", 0) > 0:
+        return {
+            "step": "4",
+            "title": f"有 {wf['pending_disclosure']} 封已复核邮件待查公开性",
+            "desc": "请结合系统本地旧案比对与检索关键词，确认事件是否已被公开报道。",
+            "cta": "前往公开性审查",
+            "url": "/disclosure",
+            "kind": "link",
+        }
+    if wf.get("ready_export", 0) > 0:
+        return {
+            "step": "5",
+            "title": f"有 {wf['ready_export']} 封精选邮件可打包导出",
+            "desc": "已完成人工复核与公开性审查，可直接生成含原始 EML 与清单的 ZIP 压缩包。",
+            "cta": "前往打包导出",
+            "url": "/export",
+            "kind": "link",
+        }
+    return {
+        "step": "1",
+        "title": "上传新的爆料邮件压缩包",
+        "desc": "支持拖拽上传单个或多个 .zip / .eml 文件，系统会自动去重并准备评分。",
+        "cta": "上传压缩包",
+        "url": "/import",
+        "kind": "link",
     }
 
 
@@ -104,6 +178,7 @@ def homepage(request: Request, page: int = Query(1, ge=1),
                                     today=datetime.now(ZoneInfo(cfg.timezone)).date().isoformat(),
                                     timezone_name=cfg.timezone)
         items, total = list_emails(conn, filters=filters, page=page, page_size=page_size)
+        wf = get_workflow_counts(conn)
     with connect_dashboard(request.app.state.db_path) as conn2:
         repo = WorkbenchRepository(conn2)
         ready_batches = repo.list_ready_import_batches(limit=1)
@@ -111,11 +186,13 @@ def homepage(request: Request, page: int = Query(1, ge=1),
         selected_profile = get_selected_profile_id(conn2)
         selected_status = profile_status(selected_profile, db_path=request.app.state.db_path)
     profiles = load_llm_profiles()
+    ready_import = ready_batches[0] if ready_batches else None
     context = _page_context(request, filters, page, page_size, filters.get("days", cfg.default_days),
-                            total, items, page_title="首页")
+                            total, items, page_title="工作台总览", workflow_counts=wf)
     context["stats"] = stats
+    context["next_step"] = _compute_next_step(wf, ready_import, active_job)
     context["workbench"] = {
-        "ready_import": ready_batches[0] if ready_batches else None,
+        "ready_import": ready_import,
         "active_job": active_job,
         "selected_profile": selected_profile,
         "selected_profile_name": profiles[selected_profile].name if selected_profile in profiles else selected_profile,
@@ -130,12 +207,96 @@ def leads_page(request: Request, page: int = Query(1, ge=1),
     cfg = load_dashboard_config()
     page_size = page_size or cfg.page_size
     page_size = max(1, min(page_size, cfg.max_page_size))
+    qp = request.query_params
+    view = str(qp.get("view") or "").strip().lower()
+    # 未指定 days 且未指定其他搜索条件时，默认展示全部高价值待复核以便编辑不漏看历史邮件
+    default_days = cfg.default_days if qp.get("days") is not None else None
     filters = _common_params(request, cfg.default_days, cfg.timezone)
+    if default_days is None and qp.get("days") is None:
+        filters["days"] = "all"
+        filters["date_from"] = None
+        filters["date_to"] = None
+        filters["date_from_utc"] = None
+        filters["date_to_utc"] = None
+
+    if view == "pending":
+        filters["priorities"] = ["S", "A", "B"]
+        filters["review_statuses"] = ["UNREVIEWED", "VERIFY"]
+    elif view == "sa":
+        filters["priorities"] = ["S", "A"]
+    elif view == "approved":
+        filters["priorities"] = ["S", "A", "B", "C", "D"]
+        filters["review_statuses"] = ["PRIORITY", "VERIFIED"]
+    elif view == "rejected":
+        filters["priorities"] = ["S", "A", "B", "C", "D"]
+        filters["review_statuses"] = ["LOW_VALUE", "FALSE_POSITIVE", "ARCHIVED"]
+    elif view == "all":
+        filters["priorities"] = ["S", "A", "B", "C", "D"]
+    elif not view and not qp.get("priority") and not qp.get("review_status"):
+        view = "pending"
+        filters["priorities"] = ["S", "A", "B"]
+        filters["review_statuses"] = ["UNREVIEWED", "VERIFY"]
+
     with connect_dashboard(request.app.state.db_path) as conn:
         items, total = list_emails(conn, filters=filters, page=page, page_size=page_size)
-    context = _page_context(request, filters, page, page_size, filters.get("days", cfg.default_days),
-                            total, items, page_title="高价值线索")
+        wf = get_workflow_counts(conn)
+    context = _page_context(request, filters, page, page_size, filters.get("days", "all"),
+                            total, items, page_title="人工复核高价值邮件", workflow_counts=wf)
+    context["view"] = view or "custom"
     return request.app.state.templates.TemplateResponse(request, "leads.html", context)
+
+
+@router.get("/disclosure", response_class=HTMLResponse)
+def disclosure_page(request: Request,
+                    public_status: str = Query("ALL"),
+                    q: str = Query(""),
+                    page: int = Query(1, ge=1),
+                    page_size: int = Query(20, ge=1, le=100)):
+    pub_filter = str(public_status or "ALL").strip().upper()
+    query_text = normalize_search(q)
+    with connect_dashboard(request.app.state.db_path) as conn:
+        items, total, counts = list_disclosure_queue(
+            conn, public_filter=pub_filter, q=query_text, page=page, page_size=page_size)
+        wf = get_workflow_counts(conn)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return request.app.state.templates.TemplateResponse(
+        request, "disclosure_check.html", {
+            "request": request,
+            "items": items,
+            "total": total,
+            "page": max(1, min(page, total_pages)),
+            "total_pages": total_pages,
+            "counts": counts,
+            "public_filter": pub_filter if pub_filter in ("ALL", *PUBLIC_STATUS_LABELS.keys()) else "ALL",
+            "q": query_text,
+            "public_statuses": PUBLIC_STATUS_LABELS,
+            "track_labels": TRACK_LABELS,
+            "review_statuses": REVIEW_STATUS_LABELS,
+            "workflow_counts": wf,
+            "csrf_token": request.app.state.csrf_token,
+        })
+
+
+@router.get("/export", response_class=HTMLResponse)
+def export_page(request: Request, scope: str = Query("RECOMMENDED")):
+    scope_norm = str(scope or "RECOMMENDED").strip().upper()
+    if scope_norm not in ("RECOMMENDED", "UNPUBLIC", "ALL_APPROVED"):
+        scope_norm = "RECOMMENDED"
+    with connect_dashboard(request.app.state.db_path) as conn:
+        items, scope_counts = list_export_candidates(conn, scope=scope_norm)
+        wf = get_workflow_counts(conn)
+    return request.app.state.templates.TemplateResponse(
+        request, "export_center.html", {
+            "request": request,
+            "items": items,
+            "scope": scope_norm,
+            "scope_counts": scope_counts,
+            "public_statuses": PUBLIC_STATUS_LABELS,
+            "review_statuses": REVIEW_STATUS_LABELS,
+            "track_labels": TRACK_LABELS,
+            "workflow_counts": wf,
+            "csrf_token": request.app.state.csrf_token,
+        })
 
 
 @router.get("/review", response_class=HTMLResponse)
@@ -149,12 +310,13 @@ def review_page(request: Request, page: int = Query(1, ge=1),
         filters["review_status"] = ""
     with connect_dashboard(request.app.state.db_path) as conn:
         items, total = list_review_queue(conn, filters=filters, page=page, page_size=page_size)
+        wf = get_workflow_counts(conn)
         export_counts = {
             "VERIFIED": count_exportable_emails(conn, ["VERIFIED"]),
             "PRIORITY": count_exportable_emails(conn, ["PRIORITY"]),
             "VERIFIED,PRIORITY": count_exportable_emails(conn, ["VERIFIED", "PRIORITY"]),
         }
     context = _page_context(request, filters, page, page_size, filters.get("days", cfg.default_days),
-                            total, items, page_title="Review Queue")
+                            total, items, page_title="全部审核记录", workflow_counts=wf)
     context["export_counts"] = export_counts
     return request.app.state.templates.TemplateResponse(request, "review_queue.html", context)

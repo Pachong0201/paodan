@@ -17,6 +17,12 @@ REVIEW_STATUS_LABELS = {
     "FALSE_POSITIVE": "误报",
     "ARCHIVED": "已归档",
 }
+PUBLIC_STATUS_LABELS = {
+    "UNCHECKED": "待查公开性",
+    "UNPUBLIC": "未公开（独家）",
+    "PARTIAL_NEW": "部分公开（含新证）",
+    "PUBLIC_OLD": "已公开（旧闻淘汰）",
+}
 TRACK_LABELS = {
     "POLITICAL": "政治爆料",
     "GOVERNANCE": "治理民生",
@@ -76,10 +82,17 @@ class ReviewState:
     reviewed_at: str = ""
     updated_at: str = ""
     created_at: str = ""
+    public_status: str = "UNCHECKED"
+    public_evidence_note: str = ""
+    public_checked_at: str = ""
 
     @property
     def status_label(self) -> str:
         return REVIEW_STATUS_LABELS.get(self.review_status, self.review_status)
+
+    @property
+    def public_status_label(self) -> str:
+        return PUBLIC_STATUS_LABELS.get(self.public_status, self.public_status)
 
 
 @dataclass
@@ -96,6 +109,39 @@ class EmailListItem:
     review_status_label: str = "未审核"
     processed_at: str = ""
     in_system_review_queue: bool = False
+    public_status: str = "UNCHECKED"
+    public_status_label: str = "待查公开性"
+    public_evidence_note: str = ""
+    editor_note: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class DisclosureReviewItem:
+    email_id: str
+    subject: str
+    priority: str
+    final_score: float
+    primary_track: str
+    political_categories: List[str] = field(default_factory=list)
+    governance_categories: List[str] = field(default_factory=list)
+    summary: str = ""
+    review_status: str = "UNREVIEWED"
+    review_status_label: str = "未审核"
+    editor_note: str = ""
+    public_status: str = "UNCHECKED"
+    public_status_label: str = "待查公开性"
+    public_evidence_note: str = ""
+    public_checked_at: str = ""
+    processed_at: str = ""
+    evidence_stage: str = ""
+    old_news_signals: List[str] = field(default_factory=list)
+    new_info_signals: List[str] = field(default_factory=list)
+    known_case_hits: List[Dict[str, str]] = field(default_factory=list)
+    search_query: str = ""
+    has_public_warning: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

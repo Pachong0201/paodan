@@ -27,7 +27,8 @@ class SecurityAuditLogger:
         self.redactor = PrivacyRedactor()
         self.path = Path(self.policy.audit_log_path)
         if not self.path.is_absolute():
-            self.path = Path(__file__).resolve().parents[2] / self.path
+            from ..paths import user_data_root
+            self.path = user_data_root() / self.path
 
     def log(self, event: str, email_ref_hash: str = "", purpose: str = "",
             provider_host: str = "", model: str = "", privacy_level: str = "",

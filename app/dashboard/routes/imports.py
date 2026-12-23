@@ -13,10 +13,10 @@ import hashlib
 import shutil
 import uuid
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ...workbench.import_service import (
     DEFAULT_STAGING_ROOT,
@@ -25,7 +25,11 @@ from ...workbench.import_service import (
     UploadSource,
 )
 from ...workbench.job_repository import WorkbenchRepository
+from ...workbench.llm_profiles import get_profile, load_llm_profiles, profile_status
+from ...workbench.models import JobRuntimeConfig
+from ...workbench.runtime_settings import get_selected_profile_id
 from ..db import connect_dashboard
+from ..queries import get_workflow_counts
 from ..security_utils import verify_csrf
 
 router = APIRouter()
@@ -38,17 +42,38 @@ def _source_type(uploads: List[UploadSource]) -> str:
     return ImportService.source_type_for_suffixes(u.suffix for u in uploads)
 
 
+def _import_context(request: Request, result=None, error: str = "",
+                    auto_start_notice: str = "", selected_profile: str = "") -> dict:
+    db_path = request.app.state.db_path
+    profiles = load_llm_profiles(db_path=db_path)
+    statuses = {pid: profile_status(pid, db_path=db_path) for pid in profiles}
+    with connect_dashboard(db_path) as conn:
+        repo = WorkbenchRepository(conn)
+        workflow_counts = get_workflow_counts(conn)
+        current = selected_profile or get_selected_profile_id(conn)
+        ready_batches = repo.list_ready_import_batches(limit=5)
+        active_job = repo.get_active_job()
+    return {
+        "request": request,
+        "result": result,
+        "error": error,
+        "auto_start_notice": auto_start_notice,
+        "csrf_token": request.app.state.csrf_token,
+        "workflow_counts": workflow_counts,
+        "profiles": [p.safe_dict() for p in profiles.values()],
+        "profile_statuses": statuses,
+        "current_profile": current,
+        "ready_batches": ready_batches,
+        "active_job": active_job,
+    }
+
+
 @router.get("/import", response_class=HTMLResponse)
 def import_page(request: Request):
     return request.app.state.templates.TemplateResponse(
         request,
         "import_center.html",
-        {
-            "request": request,
-            "result": None,
-            "error": "",
-            "csrf_token": request.app.state.csrf_token,
-        },
+        _import_context(request),
     )
 
 
@@ -57,6 +82,8 @@ async def import_upload(
     request: Request,
     files: list[UploadFile] = File(...),
     csrf_token: str = Form(""),
+    auto_start: str = Form(""),
+    profile_id: Optional[str] = Form(None),
 ):
     verify_csrf(request, csrf_token)
     uploads = [uf for uf in (files or []) if uf is not None]
@@ -124,11 +151,7 @@ async def import_upload(
         return request.app.state.templates.TemplateResponse(
             request,
             "import_center.html",
-            {
-                "request": request,
-                "result": None,
-                "error": f"导入被安全策略阻断：{str(exc)[:200]}",
-            },
+            _import_context(request, result=None, error=f"导入被安全策略阻断：{str(exc)[:200]}"),
             status_code=400,
         )
     finally:
@@ -138,13 +161,41 @@ async def import_upload(
     with connect_dashboard(request.app.state.db_path) as conn:
         WorkbenchRepository(conn).save_import_result(result, source_type=source_type)
 
+    auto_start_notice = ""
+    if str(auto_start or "").strip() == "1":
+        if int(getattr(result, "accepted", 0) or 0) <= 0:
+            auto_start_notice = "本次上传没有新增可评分邮件（可能全部重复或被拒绝），未自动启动评分任务。"
+        else:
+            with connect_dashboard(request.app.state.db_path) as conn:
+                repo = WorkbenchRepository(conn)
+                active_job = repo.get_active_job()
+                chosen_id = (profile_id or "").strip() or get_selected_profile_id(conn)
+            if active_job is not None:
+                auto_start_notice = "当前已有正在运行的评分任务，本批次已保存为待评分，请在「2 一站式评分」中启动。"
+            else:
+                try:
+                    profile = get_profile(chosen_id, db_path=request.app.state.db_path)
+                    st = profile_status(profile.id, db_path=request.app.state.db_path)
+                    if not st.get("available", False):
+                        auto_start_notice = f"所选 AI 引擎暂不可用（{st.get('message') or '请检查设置'}），邮件已导入为待评分状态。"
+                    else:
+                        runtime = JobRuntimeConfig(
+                            llm_enabled=(profile.type != "off"),
+                            llm_mode=("api" if profile.type == "api" else "template"),
+                            llm_profile_id=profile.id,
+                            llm_model=profile.resolved_model(),
+                            llm_base_url=profile.resolved_base_url(),
+                            release_advisor_enabled=True,
+                            named_advisor_enabled=True,
+                        )
+                        job_id = request.app.state.job_runner.start_job(result.import_id, runtime)
+                        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+                except Exception as exc:  # noqa: BLE001
+                    auto_start_notice = f"邮件已导入，但未能自动启动评分：{str(exc)[:120]}"
+
     return request.app.state.templates.TemplateResponse(
         request,
         "import_center.html",
-        {
-            "request": request,
-            "result": result,
-            "error": "",
-            "csrf_token": request.app.state.csrf_token,
-        },
+        _import_context(request, result=result, auto_start_notice=auto_start_notice,
+                        selected_profile=(profile_id or "").strip()),
     )

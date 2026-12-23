@@ -206,6 +206,9 @@ class LLMResult:
     needs_human_review: bool = True
     confidence: float = 0.0
     llm_status: str = "ok"     # ok/failed/template(离线模板)
+    # Phase 3: 新闻编辑部语义裁决字段（可选，向后兼容旧模板/旧结果）
+    verdict: str = ""                 # ACTIONABLE/WATCH/TRIVIAL/RUMOR/NEWS_REPOST/NOISE
+    supervision_target_type: str = "" # DPP_FIGURE/DPP_POLICY/GOV_AGENCY/PUBLIC_LIVELIHOOD/NON_PUBLIC
 
     def to_dict(self) -> dict:
         d = asdict(self)

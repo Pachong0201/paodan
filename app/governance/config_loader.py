@@ -28,6 +28,10 @@ class GovernanceConfig:
                 cands.append(base / "news_signal")
             cands.append(base.parent)
         else:
+            from ..paths import bundle_root
+            root = bundle_root()
+            cands.append(root / "config" / "news_signal")
+            cands.append(root / "config")
             cands.append(Path("config/news_signal"))
             cands.append(Path("config"))
         errs = []

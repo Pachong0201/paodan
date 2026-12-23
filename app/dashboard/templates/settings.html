@@ -1,20 +1,29 @@
 {% extends "base.html" %}
-{% block title %}设置 | Paodan{% endblock %}
+{% block title %}AI 设置 | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<h2>设置</h2>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">系统设置</div>
+    <h1>AI 评分引擎设置</h1>
+    <p class="page-desc">选择第 2 步「一站式评分」使用的模型引擎。API Key 仅保存在本机 SQLite 数据库中，绝不写入配置文件或上传到代码仓库。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/jobs">前往第 2 步：一站式评分 →</a>
+  </div>
+</div>
 
 {% if saved %}
-<p class="save-msg">已保存，并已切换到「自定义 API」。</p>
+<div class="notice ok">已保存，并已切换到「自定义 API」。</div>
 {% endif %}
 {% if error %}
 <div class="import-error">{{ error }}</div>
 {% endif %}
 
-<section class="card">
-  <h3>AI 辅助</h3>
+<section class="panel">
+  <h2>默认评分模式</h2>
   <form method="post" action="/settings/profile" class="inline-form">
     <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
-    <select name="profile_id">
+    <select name="profile_id" aria-label="选择默认评分模式">
       {% for p in profiles %}
       {% set st = profile_statuses[p.id] %}
       <option value="{{ p.id }}" {% if p.id == current_profile %}selected{% endif %}>
@@ -22,21 +31,20 @@
       </option>
       {% endfor %}
     </select>
-    <button type="submit">保存</button>
+    <button type="submit" class="btn-primary">保存选择</button>
   </form>
 </section>
 
-<section class="card">
-  <h3>自定义 LLM API</h3>
+<section class="panel">
+  <h2>自定义 LLM API</h2>
   <p class="hint">
-    可填写 OpenAI-compatible API。API Key 只保存在本机 SQLite，不会写入 YAML、日志或上传到 Git。
-    External API 仍会经过现有 Privacy Gateway / DestinationClassifier 安全检查。
+    支持填写 OpenAI-compatible API 或内网本地模型接口。外部 API 会自动经过隐私网关脱敏，不会直接发送爆料人邮箱和原始全文。
   </p>
   <form method="post" action="/settings/llm">
     <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
     <div class="two-col">
       <label>API Base URL
-        <input type="text" name="base_url" value="{{ custom_base_url }}" placeholder="OpenAI-compatible API 或本机 Local API">
+        <input type="text" name="base_url" value="{{ custom_base_url }}" placeholder="OpenAI-compatible API 地址或本机接口">
       </label>
       <label>Model
         <input type="text" name="model" value="{{ custom_model }}" placeholder="gpt-4o-mini / local-model">
@@ -46,12 +54,12 @@
       </label>
       <label class="checkbox-label">
         <input type="checkbox" name="clear_api_key" value="1">
-        清除已保存的 API Key
+        <span>清除已保存的 API Key</span>
       </label>
     </div>
     <div class="form-actions">
-      <button type="submit">保存并启用自定义 API</button>
-      <span class="hint">
+      <button type="submit" class="btn-primary">保存并启用自定义 API</button>
+      <span class="hint-inline">
         当前状态：
         {% if custom_status.available %}
           <span class="badge track-governance">可用</span>
@@ -64,8 +72,8 @@
   </form>
 </section>
 
-<section class="card">
-  <h3>安全与运行信息（只读）</h3>
+<section class="panel">
+  <h2>安全与运行信息（只读）</h2>
   <dl>
     <dt>Privacy Level</dt><dd>{{ privacy_level }}</dd>
     <dt>Allowed Hosts</dt><dd>{{ allowed_hosts|join(', ') }}</dd>

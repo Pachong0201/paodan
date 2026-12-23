@@ -46,6 +46,40 @@ downgrade_rules:
       - 已补发
       - 已完成处理
       - 已恢复
+  - id: GN05
+    condition: 营销/订阅/账单/发票/系统通知等非爆料噪声邮件
+    score_delta: -45
+    max_score: 20
+    trigger_terms:
+      - unsubscribe
+      - 退订
+      - 电子账单
+      - 信用卡账单
+      - 电子发票
+      - 数电发票
+      - 电子行程单
+      - 验证码
+      - newsletter
+      - 电子报
+      - manage preferences
+      - view in browser
+      - 不再收到
+      - 停止接收
+  - id: GN06
+    condition: 纯政策批评或意见表达，无新证据且无明确群体/实质损失
+    score_delta: -20
+    max_score: 55
+    trigger_terms:
+      - 政策错误
+      - 政策失误
+      - 执政不力
+      - 政策不合理
+      - 政策有问题
+      - 政策检讨
+      - 应该检讨
+      - 强烈抗议
+      - 非常失望
+      - 希望改善
 global_GX_terms:
   - 检伤分类
   - 重症优先

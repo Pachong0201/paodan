@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from ..paths import user_data_root
 from ..storage.database import Database
 from .job_repository import WorkbenchRepository
 from .models import JobRuntimeConfig
@@ -23,8 +24,7 @@ class JobRunnerError(RuntimeError):
 class JobRunner:
     def __init__(self, db_path: str | Path, staging_root: str | Path | None = None):
         self.db_path = str(db_path)
-        self.staging_root = Path(staging_root) if staging_root else (Path(__file__).resolve().parents[2]
-                                                                    / "data" / "import_staging")
+        self.staging_root = Path(staging_root) if staging_root else (user_data_root() / "data" / "import_staging")
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paodan-job")
         self._lock = threading.Lock()
 

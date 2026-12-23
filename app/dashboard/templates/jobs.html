@@ -1,24 +1,123 @@
 {% extends "base.html" %}
-{% block title %}任务中心 | Paodan{% endblock %}
+{% block title %}第 2 步：一站式评分 | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<h2>任务中心</h2>
-<table class="data-table">
-<thead><tr><th>Job ID</th><th>Import</th><th>Status</th><th>进度</th><th>S/A/B</th><th>Profile</th><th>创建时间</th><th>结束时间</th></tr></thead>
-<tbody>
-{% for j in jobs %}
-<tr>
-  <td><a href="/jobs/{{ j.job_id }}">{{ j.job_id }}</a></td>
-  <td>{{ j.import_id }}</td>
-  <td><span class="badge job-status-{{ j.status|lower }}">{{ j.status }}</span></td>
-  <td>{{ j.processed_count }} / {{ j.total_count }}</td>
-  <td>S{{ j.s_count }} A{{ j.a_count }} B{{ j.b_count }}</td>
-  <td>{{ j.llm_profile_id }}</td>
-  <td>{{ j.created_at }}</td>
-  <td>{{ j.finished_at or '—' }}</td>
-</tr>
-{% else %}
-<tr><td colspan="8">暂无任务</td></tr>
-{% endfor %}
-</tbody>
-</table>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 2 步 / 共 5 步</div>
+    <h1>一站式邮件评分中心</h1>
+    <p class="page-desc">对已上传的邮件批次一键执行双轨筛选（政治监督 + 治理民生）、硬去噪、安全网直通与可选大模型复核。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/import">← 返回第 1 步上传</a>
+    <a class="btn-primary" href="/leads">前往第 3 步人工复核 →</a>
+  </div>
+</div>
+
+{% if active_job %}
+<section class="job-progress" data-job-id="{{ active_job.job_id }}">
+  <div class="progress-head">
+    <div>
+      <span class="badge job-status-running">正在运行</span>
+      <strong>任务 {{ active_job.job_id }}</strong>
+    </div>
+    <div class="inline-form">
+      <a class="btn-secondary btn-sm" href="/jobs/{{ active_job.job_id }}">查看逐封明细</a>
+      <form method="post" action="/jobs/{{ active_job.job_id }}/cancel" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn-ghost-danger btn-sm">停止评分</button>
+      </form>
+    </div>
+  </div>
+  <div class="progress-line"><span data-field="processed">{{ active_job.processed_count }}</span> / <span data-field="total">{{ active_job.total_count }}</span></div>
+  <div class="progress-bar"><div class="progress-fill" data-field="bar"></div></div>
+  <div class="job-counts">
+    <span>S 级 <strong data-field="s">{{ active_job.s_count }}</strong></span>
+    <span>A 级 <strong data-field="a">{{ active_job.a_count }}</strong></span>
+    <span>B 级 <strong data-field="b">{{ active_job.b_count }}</strong></span>
+    <span>失败 <strong data-field="failed">{{ active_job.failed_count }}</strong></span>
+    <span>当前处理：<span data-field="filename">{{ active_job.current_filename or '准备中…' }}</span></span>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="section-head">
+    <h2>待评分批次</h2>
+    <span class="hint-inline">评分引擎可在 <a href="/settings">AI 设置</a> 中调整</span>
+  </div>
+  {% if ready_batches %}
+    {% for b in ready_batches %}
+    <div class="batch-row">
+      <div class="batch-meta">
+        <strong>批次 {{ b.import_id }}</strong>
+        <span class="hint-inline">可评分 {{ b.accepted_files }} 封 · 重复 {{ b.duplicate_files }} 封 · 拒绝 {{ b.rejected_files }} 封 · 导入时间 {{ b.created_at[:19].replace('T', ' ') }}</span>
+      </div>
+      <form method="post" action="/jobs/start" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="import_id" value="{{ b.import_id }}">
+        <select name="profile_id" aria-label="选择评分引擎">
+          {% for p in profiles %}
+          {% set st = profile_statuses[p.id] %}
+          <option value="{{ p.id }}" {% if p.id == current_profile %}selected{% endif %} {% if not st.available %}disabled{% endif %}>
+            {{ p.name }}{% if not st.available %}（不可用）{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn-primary" {% if active_job %}disabled{% endif %}>▶ 开始一站式评分</button>
+      </form>
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="empty-state">
+      <strong>目前没有等待评分的新批次</strong>
+      请先到 <a href="/import">第 1 步上传压缩包</a> 导入新邮件，或直接前往 <a href="/leads">第 3 步人工复核</a> 查看已评分线索。
+    </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="section-head">
+    <h2>历史评分任务</h2>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>任务编号</th>
+          <th>状态</th>
+          <th>进度</th>
+          <th>产出分布（S / A / B）</th>
+          <th>评分引擎</th>
+          <th>创建时间</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for j in jobs %}
+        <tr>
+          <td><a href="/jobs/{{ j.job_id }}">{{ j.job_id }}</a></td>
+          <td><span class="badge job-status-{{ j.status|lower }}">{{ j.status }}</span></td>
+          <td class="score-num">{{ j.processed_count }} / {{ j.total_count }}</td>
+          <td>
+            <span class="badge priority-s">S {{ j.s_count }}</span>
+            <span class="badge priority-a">A {{ j.a_count }}</span>
+            <span class="badge priority-b">B {{ j.b_count }}</span>
+          </td>
+          <td>{{ j.llm_profile_id }}</td>
+          <td class="time-cell">{{ j.created_at[:19].replace('T', ' ') }}</td>
+          <td>
+            {% if j.status == 'COMPLETED' %}
+            <a class="btn-secondary btn-sm" href="/leads">去复核 →</a>
+            {% else %}
+            <a class="btn-secondary btn-sm" href="/jobs/{{ j.job_id }}">查看</a>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7"><div class="empty-state">暂无历史评分任务</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

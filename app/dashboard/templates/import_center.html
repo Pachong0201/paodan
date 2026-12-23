@@ -1,52 +1,142 @@
 {% extends "base.html" %}
-{% block title %}Import Center | Paodan{% endblock %}
+{% block title %}第 1 步：上传压缩包 | 报社爆料筛选操作台{% endblock %}
 {% block content %}
-<h2>Import Center</h2>
-<p class="hint">
-  支持同时选择多个 <code>.eml</code> / <code>.zip</code>；支持 ZIP 多层目录；
-  系统会自动递归发现邮件并按内容 SHA256 去重。
-</p>
-
-<form method="post" action="/import" enctype="multipart/form-data" class="import-form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <label>选择 ZIP 或 EML 文件（可多选）
-    <input
-      type="file"
-      name="files"
-      accept=".zip,.eml"
-      multiple
-    >
-  </label>
-  <button type="submit">开始导入</button>
-</form>
-<p id="import-status" class="hint" aria-live="polite"></p>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">第 1 步 / 共 5 步</div>
+    <h1>上传邮件压缩包</h1>
+    <p class="page-desc">支持同时选择多个 <code>.eml</code> / <code>.zip</code> 文件，支持 ZIP 多层子目录；系统将自动递归解压并按内容 SHA256 去重。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/jobs">前往第 2 步：一站式评分 →</a>
+  </div>
+</div>
 
 {% if error %}
 <div class="import-error">{{ error }}</div>
 {% endif %}
 
+{% if auto_start_notice %}
+<div class="notice warn">{{ auto_start_notice }}</div>
+{% endif %}
+
+<section class="panel">
+  <form method="post" action="/import" enctype="multipart/form-data" class="import-form" id="import-upload-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label class="dropzone" id="import-dropzone" for="import-files-input">
+      <div class="dropzone-title">拖拽邮件压缩包到此处，或点击选择文件</div>
+      <div class="dropzone-sub">可一次上传多个 .zip 或 .eml 文件，系统会自动跳过重复邮件</div>
+      <input
+        id="import-files-input"
+        type="file"
+        name="files"
+        accept=".zip,.eml"
+        multiple
+      >
+    </label>
+
+    <div id="selected-files-box" class="selected-files-box" hidden>
+      <strong id="selected-files-summary"></strong>
+      <ul id="selected-file-list" class="selected-file-list"></ul>
+    </div>
+
+    <div class="upload-toolbar">
+      <label>本次评分使用的引擎
+        <select name="profile_id">
+          {% for p in profiles %}
+          {% set st = profile_statuses[p.id] %}
+          <option value="{{ p.id }}" {% if p.id == current_profile %}selected{% endif %} {% if not st.available %}disabled{% endif %}>
+            {{ p.name }}{% if p.model %}（{{ p.model }}）{% endif %}{% if not st.available %} — 不可用：{{ st.message }}{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="upload-buttons">
+        <button type="submit" name="auto_start" value="1" class="btn-primary btn-lg" data-submit-label="正在上传并启动评分…">上传并立即开始评分 →</button>
+        <button type="submit" name="auto_start" value="" class="btn-secondary btn-lg" data-submit-label="正在仅上传导入…">仅上传暂不评分</button>
+      </div>
+    </div>
+  </form>
+  <p id="import-status" class="hint" aria-live="polite"></p>
+</section>
+
 {% if result %}
-<section class="card">
-  <h3>导入结果</h3>
-  <dl>
-    <dt>Import ID</dt><dd>{{ result.import_id }}</dd>
-    <dt>来源类型</dt><dd>{{ result.source_type or 'upload' }}</dd>
-    <dt>发现邮件</dt><dd>{{ result.discovered }}</dd>
-    <dt>合法</dt><dd>{{ result.accepted }}</dd>
-    <dt>重复</dt><dd>{{ result.duplicates }}</dd>
-    <dt>无效</dt><dd>{{ result.invalid }}</dd>
-    <dt>拒绝</dt><dd>{{ result.rejected }}</dd>
-    <dt>上传大小</dt><dd>{{ result.uploaded_bytes }} bytes</dd>
-    <dt>解压后大小</dt><dd>{{ result.uncompressed_bytes }} bytes</dd>
-  </dl>
-  <table class="data-table">
-    <thead><tr><th>相对路径</th><th>状态</th><th>SHA256</th><th>原因</th></tr></thead>
-    <tbody>
-    {% for it in result.items %}
-      <tr><td>{{ it.archive_relative_path }}</td><td>{{ it.status }}</td><td>{{ it.raw_sha256[:12] }}</td><td>{{ it.reason }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<section class="panel">
+  <div class="section-head">
+    <h2>本次导入结果</h2>
+    {% if result.accepted > 0 and not active_job %}
+    <form method="post" action="/jobs/start" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="import_id" value="{{ result.import_id }}">
+      <input type="hidden" name="profile_id" value="{{ current_profile }}">
+      <button type="submit" class="btn-primary">▶ 立即开始对这 {{ result.accepted }} 封邮件评分</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <div class="metrics-row">
+    <div class="metric-card">
+      <span class="metric-label">发现邮件</span>
+      <span class="metric-num">{{ result.discovered }}</span>
+      <span class="metric-sub">来源：{{ result.source_type or 'upload' }}</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">新增可评分</span>
+      <span class="metric-num is-ok">{{ result.accepted }}</span>
+      <span class="metric-sub">批次：{{ result.import_id }}</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">自动去重</span>
+      <span class="metric-num">{{ result.duplicates }}</span>
+      <span class="metric-sub">已跳过相同内容</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">无效 / 拒绝</span>
+      <span class="metric-num">{{ result.invalid + result.rejected }}</span>
+      <span class="metric-sub">安全策略过滤</span>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>压缩包内路径</th><th>状态</th><th>校验码</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for it in result.items %}
+        <tr>
+          <td>{{ it.archive_relative_path }}</td>
+          <td><span class="badge {% if it.status == 'accepted' %}job-status-completed{% elif it.status == 'duplicate' %}job-status-duplicate{% else %}job-status-failed{% endif %}">{{ it.status }}</span></td>
+          <td><code>{{ it.raw_sha256[:12] }}</code></td>
+          <td>{{ it.reason or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if ready_batches %}
+<section class="panel">
+  <div class="section-head">
+    <h2>当前待评分批次</h2>
+    <a class="btn-secondary btn-sm" href="/jobs">打开一站式评分中心 →</a>
+  </div>
+  {% for b in ready_batches %}
+  <div class="batch-row">
+    <div class="batch-meta">
+      <strong>批次 {{ b.import_id }}</strong>
+      <span class="hint-inline">共 {{ b.accepted_files }} 封新邮件待评分 · 上传于 {{ b.created_at[:19].replace('T', ' ') }}</span>
+    </div>
+    <form method="post" action="/jobs/start" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="import_id" value="{{ b.import_id }}">
+      <input type="hidden" name="profile_id" value="{{ current_profile }}">
+      <button type="submit" class="btn-primary btn-sm" {% if active_job %}disabled{% endif %}>▶ 开始评分</button>
+    </form>
+  </div>
+  {% endfor %}
 </section>
 {% endif %}
 {% endblock %}

@@ -18,6 +18,7 @@ from ...workbench.runtime_settings import (
     set_selected_profile_id,
 )
 from ..db import connect_dashboard
+from ..queries import get_workflow_counts
 from ..security_utils import verify_csrf
 
 router = APIRouter()
@@ -31,6 +32,7 @@ def settings_page(request: Request, saved: str = "", error: str = ""):
     with connect_dashboard(db_path) as conn:
         current = get_selected_profile_id(conn)
         custom = get_custom_llm_settings(conn)
+        wf = get_workflow_counts(conn)
     statuses = {pid: profile_status(pid, policy, db_path=db_path) for pid in profiles}
     custom_profile = profiles.get("custom")
     custom_base_url = str(custom.get("base_url") or (custom_profile.resolved_base_url() if custom_profile else ""))
@@ -53,6 +55,7 @@ def settings_page(request: Request, saved: str = "", error: str = ""):
             "custom_model": custom_model,
             "custom_api_key_configured": custom_api_key_configured,
             "custom_status": statuses.get("custom", {}),
+            "workflow_counts": wf,
             "saved": saved,
             "error": error,
         })

@@ -363,11 +363,23 @@ class ScreeningPipeline:
         doc.normalized_text = Normalizer.normalize(combined)
 
         rr = self.rule_engine.evaluate(combined)
-        self._apply_transactional_cap(doc, rr)
+        is_hard_noise, noise_reason, noise_hits = self._detect_noise_gate(doc)
+        if is_hard_noise:
+            self._apply_noise_cap_v1(doc, rr, noise_reason, noise_hits)
+        else:
+            self._apply_transactional_cap(doc, rr)
+            is_hard_noise = any(
+                (n.get("rule_id") if isinstance(n, dict) else getattr(n, "rule_id", "")) == "N01"
+                and "事务性" in str(n.get("condition", "") if isinstance(n, dict) else getattr(n, "condition", ""))
+                for n in (rr.negative_matches or [])
+            )
         no_new = self._judge_no_new_evidence(doc, rr)
         if no_new != rr.no_new_evidence:
             rr = self.rule_engine.evaluate(combined, no_new_evidence=no_new)
-            self._apply_transactional_cap(doc, rr)
+            if is_hard_noise:
+                self._apply_noise_cap_v1(doc, rr, noise_reason, noise_hits)
+            else:
+                self._apply_transactional_cap(doc, rr)
 
         known = self.known_matcher.match(
             persons=rr.target_persons_found, companies=rr.target_orgs_found)
@@ -380,6 +392,8 @@ class ScreeningPipeline:
             except Exception as exc:
                 logger.error("Governance evaluate failed: %s", exc)
                 raise
+            if is_hard_noise and gov is not None:
+                self._apply_noise_cap_v4(doc, gov, noise_reason, noise_hits)
         gov_cats = list(getattr(gov, "categories", []) or [])
         gov_score = float(getattr(gov, "score", 0.0) or 0.0)
         provisional = self.merger.merge(
@@ -393,10 +407,46 @@ class ScreeningPipeline:
 
         # Unified final scoring：V1 final + V4 final，不把 Governance 压回 V1。
         fs = self.scorer.score(rr, llm, known_news=known)
+        if is_hard_noise:
+            fs.final_score = min(float(fs.final_score or 0.0), 15.0)
+            fs.priority = "D"
         political_final = float(fs.final_score or 0.0)
         final_score, final_priority, fusion_reason = self.unified_scorer.fuse(
             political_final, gov_score, rr.matched_categories, gov_cats,
             fs.priority, str(getattr(gov, "priority", "") or ""))
+        if is_hard_noise:
+            final_score = min(final_score, 15.0)
+            final_priority = "D"
+            fusion_reason = "global_noise_gate"
+        fast_track = (not is_hard_noise) and self._check_fast_track(doc, rr, gov)
+        if fast_track and final_score < 60.0:
+            final_score = 60.0
+            final_priority = "B"
+            fusion_reason = f"{fusion_reason}+fast_track"
+        # Phase 3: 真实 LLM API 裁决联动（仅 llm_status == "ok" 时生效；FAST_TRACK 只告警不压破 B 级）
+        llm_flags: List[str] = []
+        if not is_hard_noise and getattr(llm, "llm_status", "") == "ok":
+            verdict = str(getattr(llm, "verdict", "") or "").strip().upper()
+            is_irrelevant = getattr(llm, "relevant", True) is False
+            if verdict == "NOISE":
+                if fast_track:
+                    llm_flags.append("LLM_WARN_NOISE")
+                else:
+                    if final_score > 20.0:
+                        final_score = 20.0
+                        final_priority = "D"
+                        fusion_reason = f"{fusion_reason}+llm_cap_noise"
+                    llm_flags.append("LLM_NOISE")
+            elif verdict in ("TRIVIAL", "RUMOR", "NEWS_REPOST") or is_irrelevant:
+                tag = verdict if verdict in ("TRIVIAL", "RUMOR", "NEWS_REPOST") else "IRRELEVANT"
+                if fast_track:
+                    llm_flags.append(f"LLM_WARN_{tag}")
+                else:
+                    if final_score > 55.0:
+                        final_score = 55.0
+                        final_priority = "C"
+                        fusion_reason = f"{fusion_reason}+llm_cap_{tag.lower()}"
+                    llm_flags.append(f"LLM_CAP_{tag}")
         fs.final_score = final_score
         fs.priority = final_priority
         fs.governance_score = gov_score
@@ -408,6 +458,13 @@ class ScreeningPipeline:
             attachments=doc.attachments, email_id=doc.email_id)
         unified.final_score = fs.final_score
         unified.priority = fs.priority
+        if fast_track and "FAST_TRACK" not in unified.risk_flags:
+            unified.risk_flags.append("FAST_TRACK")
+        if is_hard_noise and "NOISE_GATE" not in unified.risk_flags:
+            unified.risk_flags.append("NOISE_GATE")
+        for lf in llm_flags:
+            if lf not in unified.risk_flags:
+                unified.risk_flags.append(lf)
 
         rec = ScreeningRecord(email_id=doc.email_id, email=doc, rule=rr, llm=llm,
                               score=fs, known_news=known, unified_signals=unified)
@@ -578,6 +635,91 @@ class ScreeningPipeline:
                          "发票号码", "發票號碼", "购方名称", "購方名稱", "积分变动", "積分變動",
                          "里程到期", "里程變動", "验证码", "驗證碼", "确认邮箱", "確認郵箱",
                          "体检报告", "體檢報告", "会员积分", "會員積分", "升级提醒")
+
+    _MARKETING_SIGNALS = (
+        "unsubscribe", "manage preferences", "view in browser", "view this email",
+        "email to a friend", "no longer wish to receive", "stop receiving",
+        "newsletter", "early bird", "rss feeds", "latest posts", "read more",
+        "退订", "退訂", "不再收到", "停止接收", "电子报", "電子報",
+        "促销", "促銷", "早鸟", "早鳥", "优惠", "優惠", "折扣", "广告邮件", "廣告郵件",
+    )
+    _NOISE_ATTACHMENT_TERMS = (
+        "invoice", "receipt", "statement", "bill", "fapiao",
+        "发票", "發票", "账单", "帳單", "对账单", "對帳單", "行程单", "行程單", "收据", "收據",
+    )
+    _RAW_EVIDENCE_TERMS = (
+        "银行流水", "汇款单", "存折", "合同", "契约", "内部公文", "签呈",
+        "标书", "底价表", "账册", "帐册", "录音", "录影", "录像", "内部邮件",
+        "未公开", "错误码", "三联单", "对价", "汇款纪录",
+    )
+    _SUPERVISION_TARGETS = (
+        "民进党", "民主进步党", "立委", "议员", "市长", "县长", "局长", "处长",
+        "主委", "政务官", "党部", "行政院", "立法院", "监察院", "部会",
+        "市府", "县府", "公股", "标案", "采购", "政府补助", "预算",
+    )
+
+    def _has_strong_non_noise_attachment(self, doc: EmailDocument) -> bool:
+        for att in doc.attachments or []:
+            ft = (getattr(att, "file_type", "") or "").lower()
+            if ft not in ("pdf", "docx", "xlsx", "csv", "jpg", "png"):
+                continue
+            fname = (getattr(att, "filename", "") or "").lower()
+            if any(t in fname for t in self._NOISE_ATTACHMENT_TERMS):
+                continue
+            return True
+        return False
+
+    def _detect_noise_gate(self, doc: EmailDocument) -> tuple[bool, str, List[str]]:
+        sender = (doc.sender or "").lower()
+        subject = doc.subject or ""
+        text = (doc.normalized_text or "").lower()
+        is_personal_sender = any(d in sender for d in self._PERSONAL_SENDERS)
+        tx_hits = [s for s in self._PERSONAL_SIGNALS if s.lower() in subject.lower() or s.lower() in text]
+        if (is_personal_sender and tx_hits) or (len(tx_hits) >= 2 and any(
+                k in text for k in ("开具", "開具", "电子", "電子", "发票", "發票", "账单", "帳單"))):
+            return True, "个人消费凭证/官方通知类事务性邮件", tx_hits[:4]
+        mk_hits = [s for s in self._MARKETING_SIGNALS if s.lower() in subject.lower() or s.lower() in text]
+        # 营销/订阅特征 >= 3 无条件拦截；>= 2 且无非账单强证据附件时拦截
+        if len(mk_hits) >= 3 or (len(mk_hits) >= 2 and not self._has_strong_non_noise_attachment(doc)):
+            return True, "营销/订阅/电子报噪声邮件", mk_hits[:5]
+        return False, "", []
+
+    def _apply_noise_cap_v1(self, doc: EmailDocument, rr: RuleResult, reason: str, hits: List[str]):
+        rr.rule_score = min(rr.rule_score, 15.0)
+        rr.matched_patterns = []
+        rr.matched_categories = []
+        rr.money = []
+        for k in list(rr.matched_keywords.keys()):
+            rr.matched_keywords[k] = []
+        rr.negative_matches.append({
+            "rule_id": "N01", "condition": reason,
+            "score_delta": -45.0, "max_score": 15.0, "matched_terms": hits[:5], "snippets": []})
+        logger.info("全局硬去噪降权 V1 (%s): %s (%s)", reason, doc.subject, _mask_sender(doc.sender))
+
+    def _apply_noise_cap_v4(self, doc: EmailDocument, gov: Any, reason: str, hits: List[str]):
+        gov.score = min(float(getattr(gov, "score", 0.0) or 0.0), 15.0)
+        gov.priority = "D"
+        gov.categories = []
+        gov.patterns = []
+        negs = list(getattr(gov, "negatives", []) or [])
+        negs.append({
+            "rule_id": "GN05", "condition": reason,
+            "score_delta": -45.0, "max_score": 15.0, "matched_terms": hits[:5]})
+        gov.negatives = negs
+        logger.info("全局硬去噪降权 V4 (%s): %s (%s)", reason, doc.subject, _mask_sender(doc.sender))
+
+    def _check_fast_track(self, doc: EmailDocument, rr: RuleResult, gov: Any) -> bool:
+        """防漏报安全网：强原始证据载体 + 明确监督对象 -> 保底 B 级(60)。"""
+        text = (doc.normalized_text or "").lower()
+        has_raw_ev = self._has_strong_non_noise_attachment(doc) or any(
+            t.lower() in text for t in self._RAW_EVIDENCE_TERMS
+        )
+        if not has_raw_ev:
+            return False
+        has_target = bool(rr.target_persons_found or rr.target_orgs_found) or any(
+            t in text for t in self._SUPERVISION_TARGETS
+        )
+        return has_target
 
     def _apply_transactional_cap(self, doc: EmailDocument, rr: RuleResult):
         sender = (doc.sender or "").lower()

@@ -193,8 +193,25 @@ EX -25
   "one_sentence_summary": "",
   "reason_for_attention": "",
   "needs_human_review": true,
-  "confidence": 0.0
+  "confidence": 0.0,
+  "verdict": "ACTIONABLE",
+  "supervision_target_type": "DPP_FIGURE"
 }
+
+## 报社分诊裁决字段说明（verdict / supervision_target_type）
+- `verdict`（必填枚举，严格区分可查证监督线索与噪声/琐事）：
+  - `ACTIONABLE`：具备明确公共利益、明确监督对象和可查证事实/证据，值得记者跟进；
+  - `WATCH`：涉及公共利益/政策议题，但目前证据不足，需留观或等后续同主题汇聚；
+  - `TRIVIAL`：鸡毛蒜皮的孤立个人琐事，无群体性、无制度漏洞、无公权滥用；
+  - `RUMOR`：捕风捉影、纯情绪谩骂或道德标签，缺少时间/地点/金额/文件等可查证细节；
+  - `NEWS_REPOST`：公开新闻转载/新闻摘要/政策泛论，未提供任何新增内部事实或新证据；
+  - `NOISE`：账单、发票、验证码、电商促销、广告、订阅电子报等非爆料邮件。
+- `supervision_target_type`（必填枚举）：
+  - `DPP_FIGURE`：民进党现任或曾任政治人物、党务干部及直接政商关系人；
+  - `DPP_POLICY`：执政党推动的具体政策、法规、预算或执行落差；
+  - `GOV_AGENCY`：台湾地区行政机构、地方政府、公股事业或监管部门；
+  - `PUBLIC_LIVELIHOOD`：涉及群体性/系统性公共民生问题；
+  - `NON_PUBLIC`：纯私人纠纷、一般商业广告或无公共利益事件。
 
 ## verification_targets 字段必须具体
 例如：

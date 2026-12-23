@@ -1,9 +1,17 @@
 # -*- coding: utf-8 -*-
 """Governance negative GN01-GN04."""
 from __future__ import annotations
+import re
 from .config_loader import GovernanceConfig
 from .models import GovNegativeMatch, GovKeywordHit
 from app.preprocessing.normalization import to_simplified
+
+_CONCRETE_NUM_RE = re.compile(r"\d+\s*(天|周|月|年|户|人|元|万元|萬|次|小时|分钟|號|号)")
+_CONCRETE_FACTS = (
+    "附件", "截图", "公文", "通知", "错误码", "时间线", "三联单", "签呈",
+    "合同", "汇款", "流水", "账册", "帐册", "标书", "录音", "录影", "照片",
+    "地址", "路段", "路口", "门牌", "候补",
+)
 
 
 class GovNegativeEngine:
@@ -16,10 +24,10 @@ class GovNegativeEngine:
         gh = [h for h in hits if h.ktype == "G-H"]
         ge = [h for h in hits if h.ktype == "G-E"]
         gx = [h for h in hits if h.ktype == "G-X"]
-        # 是否有具体事实：G-H>=1 或 金额/时间/地点/证据>=2
+        # 是否有具体事实：G-H>=1 或 明确证据词/数字量词>=2（避免单字“月/人/元/路”误判）
         has_concrete = len(gh) >= 1
-        fact_signals = ["月", "天", "年", "号", "户", "人", "元", "万元", "区", "里", "路", "附件", "截图", "公文", "通知", "错误码", "时间"]
-        fact_n = sum(1 for s in fact_signals if s in normalized_text)
+        fact_n = sum(1 for s in _CONCRETE_FACTS if s in normalized_text)
+        fact_n += min(2, len(_CONCRETE_NUM_RE.findall(normalized_text)))
         if ge:
             fact_n += len(ge)
         has_detail = has_concrete or fact_n >= 2 or ("4.8万" in normalized_text) or ("48000" in normalized_text)
@@ -64,5 +72,25 @@ class GovNegativeEngine:
                 out.append(GovNegativeMatch(rule_id="GN04", condition=str(n04.get("condition")),
                                             score_delta=float(n04.get("score_delta", -30)),
                                             max_score=float(n04["max_score"]) if n04.get("max_score") is not None else None,
+                                            matched_terms=trig[:5]))
+        # GN05 营销/订阅/账单/发票/系统通知噪声
+        n05 = rules.get("GN05")
+        if n05:
+            trig = [t for t in (n05.get("trigger_terms") or []) if to_simplified(str(t)).lower() in normalized_text]
+            if len(trig) >= 2:
+                out.append(GovNegativeMatch(rule_id="GN05", condition=str(n05.get("condition")),
+                                            score_delta=float(n05.get("score_delta", -45)),
+                                            max_score=float(n05["max_score"]) if n05.get("max_score") is not None else 20.0,
+                                            matched_terms=trig[:6]))
+        # GN06 纯政策批评/意见表达，无新证据且无明确群体/实质损失 -> 压在 C 级（max_score=55）
+        n06 = rules.get("GN06")
+        if n06:
+            trig = [t for t in (n06.get("trigger_terms") or []) if to_simplified(str(t)) in normalized_text]
+            has_group = any(k in normalized_text for k in ["整区", "整里", "社区", "几百", "上百", "数百", "500", "3000", "群体", "多名", "大批", "许多"])
+            has_loss = any(k in normalized_text for k in ["损失", "追缴", "追回", "被迫缴回", "烧坏", "损坏", "诈骗款", "钱都被转走", "无法营业", "无法上班"])
+            if trig and not ge and not has_group and not has_loss:
+                out.append(GovNegativeMatch(rule_id="GN06", condition=str(n06.get("condition")),
+                                            score_delta=float(n06.get("score_delta", -20)),
+                                            max_score=float(n06["max_score"]) if n06.get("max_score") is not None else 55.0,
                                             matched_terms=trig[:5]))
         return out

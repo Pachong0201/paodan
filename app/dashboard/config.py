@@ -9,7 +9,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from ..paths import bundle_root
+
+ROOT = bundle_root()
 CONFIG_DIR = ROOT / "config"
 
 REVIEW_STATUSES = [

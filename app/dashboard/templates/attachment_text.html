@@ -1,11 +1,23 @@
 {% extends "base.html" %}
-{% block title %}{{ att.filename }} | Paodan Reader{% endblock %}
+{% block title %}{{ att.filename }} | 附件文本{% endblock %}
 {% block content %}
-<div class="sensitive-banner">⚠ 敏感原始材料，仅限本机查看</div>
-<h2>{{ att.filename }}</h2>
-<dl>
-  <dt>Type</dt><dd>{{ att.file_type }}</dd>
-  <dt>Status</dt><dd>{{ att.extraction_status }}</dd>
-</dl>
-<pre class="raw-body">{{ att.text }}</pre>
+<div class="sensitive-banner">提示：敏感原始附件提取内容，仅限本机查看。</div>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">附件提取文本</div>
+    <h1>{{ att.filename }}</h1>
+    <div class="reader-meta">
+      <span class="pat">类型：{{ att.file_type }}</span>
+      <span class="pat">状态：{{ att.extraction_status }}</span>
+    </div>
+  </div>
+  <div class="page-actions">
+    {% if email_id is defined and email_id %}
+    <a class="btn-secondary" href="/emails/{{ email_id }}/reader">← 返回邮件原文</a>
+    {% endif %}
+  </div>
+</div>
+<section class="panel">
+  <pre class="raw-body">{{ att.text }}</pre>
+</section>
 {% endblock %}
