@@ -20,7 +20,7 @@ WizardStyle=modern
 OutputDir=..\..\dist\installer
 OutputBaseFilename=Paodan_Workbench_Setup_{#AppVersion}
 ArchitecturesAllowed=x64compatible
-ArchitecturesInstallInSixtyFourBitMode=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
 Name: "default"; MessagesFile: "compiler:Default.isl"
