@@ -12,19 +12,24 @@ from ..config import load_dashboard_config
 from ..db import connect_dashboard
 from ..queries import (
     get_dashboard_stats,
+    get_feedback_stats,
     get_workflow_counts,
     list_disclosure_queue,
     list_emails,
     list_export_candidates,
+    list_feedback_samples,
     list_review_queue,
 )
 from ..schemas import normalize_search
 from ..view_models import (
+    FEEDBACK_REASON_LABELS,
+    FEEDBACK_TYPE_LABELS,
     PRIORITY_RANK,
     PUBLIC_STATUS_LABELS,
     REVIEW_STATUS_LABELS,
     TRACK_LABELS,
 )
+from ...workbench.disclosure_ai import resolve_ai_disclosure_endpoint
 from ...workbench.job_repository import WorkbenchRepository
 from ...workbench.llm_profiles import load_llm_profiles, profile_status
 from ...workbench.review_export import count_exportable_emails
@@ -243,6 +248,7 @@ def leads_page(request: Request, page: int = Query(1, ge=1),
     context = _page_context(request, filters, page, page_size, filters.get("days", "all"),
                             total, items, page_title="人工复核高价值邮件", workflow_counts=wf)
     context["view"] = view or "custom"
+    context["feedback_reasons"] = FEEDBACK_REASON_LABELS
     return request.app.state.templates.TemplateResponse(request, "leads.html", context)
 
 
@@ -254,10 +260,12 @@ def disclosure_page(request: Request,
                     page_size: int = Query(20, ge=1, le=100)):
     pub_filter = str(public_status or "ALL").strip().upper()
     query_text = normalize_search(q)
-    with connect_dashboard(request.app.state.db_path) as conn:
+    db_path = request.app.state.db_path
+    with connect_dashboard(db_path) as conn:
         items, total, counts = list_disclosure_queue(
             conn, public_filter=pub_filter, q=query_text, page=page, page_size=page_size)
         wf = get_workflow_counts(conn)
+    ai_cfg = resolve_ai_disclosure_endpoint(db_path=db_path)
     total_pages = max(1, (total + page_size - 1) // page_size)
     return request.app.state.templates.TemplateResponse(
         request, "disclosure_check.html", {
@@ -272,6 +280,39 @@ def disclosure_page(request: Request,
             "public_statuses": PUBLIC_STATUS_LABELS,
             "track_labels": TRACK_LABELS,
             "review_statuses": REVIEW_STATUS_LABELS,
+            "workflow_counts": wf,
+            "ai_status": {
+                "available": bool(ai_cfg.get("available")),
+                "model": str(ai_cfg.get("model") or ""),
+                "message": str(ai_cfg.get("message") or ""),
+            },
+            "csrf_token": request.app.state.csrf_token,
+        })
+
+
+@router.get("/feedback", response_class=HTMLResponse)
+def feedback_page(request: Request,
+                  feedback_type: str = Query("ALL"),
+                  reason_tag: str = Query("ALL")):
+    ft = str(feedback_type or "ALL").strip().upper()
+    if ft not in ("ALL", *FEEDBACK_TYPE_LABELS.keys()):
+        ft = "ALL"
+    rt = str(reason_tag or "ALL").strip().upper()
+    if rt not in ("ALL", *FEEDBACK_REASON_LABELS.keys()):
+        rt = "ALL"
+    with connect_dashboard(request.app.state.db_path) as conn:
+        items = list_feedback_samples(conn, feedback_type=ft, reason_tag=rt)
+        stats = get_feedback_stats(conn)
+        wf = get_workflow_counts(conn)
+    return request.app.state.templates.TemplateResponse(
+        request, "feedback_samples.html", {
+            "request": request,
+            "items": items,
+            "stats": stats,
+            "feedback_type_filter": ft,
+            "reason_tag_filter": rt,
+            "feedback_types": FEEDBACK_TYPE_LABELS,
+            "feedback_reasons": FEEDBACK_REASON_LABELS,
             "workflow_counts": wf,
             "csrf_token": request.app.state.csrf_token,
         })

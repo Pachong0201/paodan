@@ -5,13 +5,26 @@
   <div>
     <div class="page-kicker">第 4 步 / 共 5 步</div>
     <h1>审查事件是否已经公开</h1>
-    <p class="page-desc">这里仅列出你在第 3 步「通过复核」的高价值邮件。系统已自动完成本地旧案库比对与旧闻信号预警（纯离线，不向外部发送邮件内容）。请核查后标记是否已公开。</p>
+    <p class="page-desc">这里仅列出你在第 3 步「通过复核」的高价值邮件。系统已自动完成本地旧案库比对与旧闻信号预警，并可调用你在「AI 设置」中配置的 API Key 对已脱敏内容进行 AI 辅助公开性复核。</p>
   </div>
   <div class="page-actions">
+    <button type="button" id="ai-disclosure-batch-btn" class="btn-secondary" data-csrf-token="{{ csrf_token }}" {% if not ai_status.available or counts.get('UNCHECKED', 0) == 0 %}data-disabled-reason="{{ ai_status.message or '当前没有待查邮件' }}"{% endif %}>
+      AI 批量复核待查（{{ counts.get('UNCHECKED', 0) }}）
+    </button>
     <a class="btn-secondary" href="/leads?view=approved">← 返回第 3 步</a>
     <a class="btn-primary" href="/export">前往第 5 步：打包导出（{{ workflow_counts.get('ready_export', 0) }}）→</a>
   </div>
 </div>
+
+{% if not ai_status.available %}
+<div class="notice warn">
+  <strong>AI 公开性复核暂不可用：</strong>{{ ai_status.message }} <a href="/settings">前往 AI 设置 →</a>（本地离线预检与人工核实仍可正常使用）
+</div>
+{% else %}
+<div class="notice" id="ai-batch-status">
+  已连接 AI 复核模型：<code>{{ ai_status.model }}</code>。点击「AI 公开性复核」仅发送脱敏摘要与正文节选，AI 结论不会覆盖你的最终决定。
+</div>
+{% endif %}
 
 <div class="tabs" role="tablist">
   <a class="tab {% if public_filter == 'ALL' %}active{% endif %}" href="/disclosure?public_status=ALL">
@@ -109,6 +122,16 @@
       {% endif %}
     </div>
 
+    <div class="ai-disclosure-box" data-ai-box {% if not item.ai_disclosure_status %}hidden{% endif %}>
+      <div class="ai-disclosure-head">
+        <strong>AI 公开性复核建议</strong>
+        <span class="badge pub-{{ item.ai_disclosure_status|lower if item.ai_disclosure_status else 'unchecked' }}" data-ai-status-badge>{{ item.ai_disclosure_status_label }}</span>
+        <span class="hint-inline" data-ai-meta>{% if item.ai_disclosure_model %}模型：{{ item.ai_disclosure_model }}{% endif %}{% if item.ai_disclosure_at %} · {{ item.ai_disclosure_at[:19].replace('T', ' ') }}{% endif %}</span>
+        <button type="button" class="btn-secondary btn-sm ai-adopt-btn" data-ai-status="{{ item.ai_disclosure_status }}">一键采纳此判断</button>
+      </div>
+      <pre class="ai-disclosure-note" data-ai-note>{{ item.ai_disclosure_note }}</pre>
+    </div>
+
     <form class="disclosure-form" data-email-id="{{ item.email_id }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>
@@ -116,6 +139,7 @@
         <textarea name="public_evidence_note" rows="2" maxlength="5000" placeholder="例如：已在主流媒体检索未见报道；或 2025 年曾报道但本邮件提供了新银行流水。">{{ item.public_evidence_note }}</textarea>
       </label>
       <div class="disclosure-actions">
+        <button type="button" class="btn-secondary btn-sm ai-disclosure-btn" data-email-id="{{ item.email_id }}" {% if not ai_status.available %}data-disabled-reason="{{ ai_status.message }}"{% endif %}>AI 公开性复核</button>
         <button type="button" class="btn-success btn-sm disclosure-decision-btn" data-public-status="UNPUBLIC">未公开（独家 · 纳入导出）</button>
         <button type="button" class="btn-secondary btn-sm disclosure-decision-btn" data-public-status="PARTIAL_NEW">部分公开（含新证 · 纳入导出）</button>
         <button type="button" class="btn-ghost-danger btn-sm disclosure-decision-btn" data-public-status="PUBLIC_OLD">已公开（旧闻淘汰 · 不导出）</button>

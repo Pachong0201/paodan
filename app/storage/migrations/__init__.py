@@ -13,7 +13,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 PIPELINE_VERSION = "4.1.1"
 
 
@@ -342,6 +342,37 @@ def migration_006_v510_disclosure(conn: sqlite3.Connection) -> None:
                       "ON dashboard_reviews(public_status)")
 
 
+def migration_007_v520_feedback_and_ai_disclosure(conn: sqlite3.Connection) -> None:
+    """V5.2: AI 公开性复核字段 + 真实爆料误判反馈样本表。"""
+    _add_column(conn, "dashboard_reviews", "ai_disclosure_status", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "ai_disclosure_note", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "ai_disclosure_model", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "ai_disclosure_at", "TEXT")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS feedback_samples (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email_id TEXT NOT NULL UNIQUE,
+            feedback_type TEXT NOT NULL,
+            reason_tag TEXT NOT NULL DEFAULT '',
+            system_priority TEXT NOT NULL DEFAULT '',
+            system_score REAL NOT NULL DEFAULT 0,
+            review_status TEXT NOT NULL DEFAULT '',
+            editor_note TEXT NOT NULL DEFAULT '',
+            subject_snapshot TEXT NOT NULL DEFAULT '',
+            summary_snapshot TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(email_id) REFERENCES emails(email_id)
+        );
+        """
+    )
+    _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_feedback_samples_type "
+                      "ON feedback_samples(feedback_type)")
+    _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_feedback_samples_reason "
+                      "ON feedback_samples(reason_tag)")
+
+
 @dataclass
 class Migration:
     version: int
@@ -356,6 +387,7 @@ MIGRATIONS: List[Migration] = [
     Migration(4, "V4.2 dashboard reviews and query indexes", migration_004_v420_dashboard),
     Migration(5, "V5.0 workbench import/job/reader tables", migration_005_v500_workbench),
     Migration(6, "V5.1 public disclosure review columns on dashboard_reviews", migration_006_v510_disclosure),
+    Migration(7, "V5.2 AI disclosure review columns and feedback_samples table", migration_007_v520_feedback_and_ai_disclosure),
 ]
 
 

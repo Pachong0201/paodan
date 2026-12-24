@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}误判样本库 | 报社爆料筛选操作台{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">持续校准闭环</div>
+    <h1>真实爆料误判样本库</h1>
+    <p class="page-desc">当你在人工复核中把 S/A/B 级标为「误报 / 价值有限」，或把 C/D 级捞回为「重点跟进 / 已核实」时，系统会自动脱敏沉淀到这里，形成规则与 Prompt 调优的错题本。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/feedback/export?format=jsonl&amp;feedback_type={{ feedback_type_filter }}">导出 JSONL 校准集</a>
+    <a class="btn-secondary" href="/feedback/export?format=json&amp;feedback_type={{ feedback_type_filter }}">导出 JSON</a>
+    <a class="btn-primary" href="/leads">返回第 3 步复核 →</a>
+  </div>
+</div>
+
+<section class="metrics-row">
+  <div class="metric-card">
+    <span class="metric-label">累计反馈样本</span>
+    <span class="metric-num">{{ stats.total }}</span>
+    <span class="metric-sub">已脱敏快照，可直接导出</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">高分误报（FP）</span>
+    <span class="metric-num">{{ stats.fp_count }}</span>
+    <span class="metric-sub">系统给 S/A/B，人工淘汰</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">低分漏报（FN）</span>
+    <span class="metric-num is-ok">{{ stats.fn_count }}</span>
+    <span class="metric-sub">系统给 C/D，人工捞回</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">待标注原因</span>
+    <span class="metric-num">{{ stats.untagged_count }}</span>
+    <span class="metric-sub">补充归因可生成优化建议</span>
+  </div>
+</section>
+
+{% if stats.recommendations %}
+<section class="panel">
+  <div class="section-head">
+    <h2>根据真实样本自动生成的调优建议（Top {{ stats.recommendations|length }}）</h2>
+  </div>
+  <ul class="precheck-list">
+    {% for rec in stats.recommendations %}
+    <li><strong>{{ rec.label }}（{{ rec.count }} 条）：</strong>{{ rec.hint }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<div class="tabs" role="tablist">
+  <a class="tab {% if feedback_type_filter == 'ALL' %}active{% endif %}" href="/feedback?feedback_type=ALL&amp;reason_tag={{ reason_tag_filter }}">
+    全部样本 <span class="tab-count">{{ stats.total }}</span>
+  </a>
+  <a class="tab {% if feedback_type_filter == 'FALSE_POSITIVE' %}active{% endif %}" href="/feedback?feedback_type=FALSE_POSITIVE&amp;reason_tag={{ reason_tag_filter }}">
+    高分误报（FP） <span class="tab-count">{{ stats.fp_count }}</span>
+  </a>
+  <a class="tab {% if feedback_type_filter == 'FALSE_NEGATIVE' %}active{% endif %}" href="/feedback?feedback_type=FALSE_NEGATIVE&amp;reason_tag={{ reason_tag_filter }}">
+    低分漏报（FN） <span class="tab-count">{{ stats.fn_count }}</span>
+  </a>
+</div>
+
+<div class="filter-bar">
+  <form method="get" action="/feedback">
+    <input type="hidden" name="feedback_type" value="{{ feedback_type_filter }}">
+    <label>按误判原因筛选
+      <select name="reason_tag">
+        <option value="ALL">全部原因</option>
+        {% for key, label in feedback_reasons.items() %}
+        <option value="{{ key }}" {% if reason_tag_filter == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">筛选</button>
+    <a class="btn-secondary" href="/feedback">重置</a>
+  </form>
+</div>
+
+<div class="disclosure-list" data-csrf-token="{{ csrf_token }}">
+{% for item in items %}
+  <article class="disclosure-card" data-feedback-card="{{ item.email_id }}">
+    <div class="lead-card-top">
+      <div class="lead-badges">
+        <span class="badge {% if item.feedback_type == 'FALSE_POSITIVE' %}priority-a{% elif item.feedback_type == 'FALSE_NEGATIVE' %}priority-s{% else %}priority-b{% endif %}">{{ item.feedback_type_label }}</span>
+        <span class="badge priority-{{ item.system_priority|lower }}">原评 {{ item.system_priority }} 级</span>
+        <span class="score-num">{{ "%.0f"|format(item.system_score) }} 分</span>
+        <span class="badge review-{{ item.review_status|lower }}">人工：{{ item.review_status_label }}</span>
+      </div>
+      <div class="lead-badges">
+        <span class="hint-inline">{{ item.updated_at[:19].replace('T', ' ') }}</span>
+        <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}/reader">阅读原文</a>
+        <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}">研判详情</a>
+      </div>
+    </div>
+
+    <h3 class="lead-title"><a href="/emails/{{ item.email_id }}/reader">{{ item.subject_snapshot[:120] or '(无标题)' }}</a></h3>
+    <p class="lead-summary">{{ item.summary_snapshot or '暂无自动摘要' }}</p>
+
+    <form class="feedback-edit-form" data-email-id="{{ item.email_id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="feedback-row">
+        <label>
+          <span class="hint-inline">误判归因标签</span>
+          <select name="reason_tag">
+            <option value="">— 选择原因 —</option>
+            {% for key, label in feedback_reasons.items() %}
+            <option value="{{ key }}" {% if item.reason_tag == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="feedback-note-label">
+          <span class="hint-inline">调优备注（例如：缺少哪些负向关键词或证据漏检点）</span>
+          <input type="text" name="editor_note" value="{{ item.editor_note }}" maxlength="2000" placeholder="可选填写复盘说明">
+        </label>
+      </div>
+      <div class="disclosure-actions">
+        <button type="submit" class="btn-secondary btn-sm">保存归因</button>
+        <button type="button" class="btn-ghost-danger btn-sm feedback-delete-btn" data-email-id="{{ item.email_id }}">移除样本</button>
+        <span class="save-msg" data-feedback-msg></span>
+      </div>
+    </form>
+  </article>
+{% else %}
+  <section class="panel">
+    <div class="empty-state">
+      <strong>当前还没有沉淀的误判样本</strong>
+      在 <a href="/leads">第 3 步人工复核</a> 中把高分邮件标为「淘汰 / 误报」，或把 C/D 级邮件捞回为「通过复核」，就会自动进入这里。
+    </div>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

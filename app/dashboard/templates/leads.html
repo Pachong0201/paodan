@@ -90,6 +90,12 @@
         <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}">查看系统研判</a>
       </div>
       <div class="quick-actions">
+        <select class="reason-select" data-reason-select="{{ item.email_id }}" aria-label="误判原因（可选）">
+          <option value="">误判原因（可选）</option>
+          {% for key, label in feedback_reasons.items() %}
+          <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
         <button type="button" class="btn-success btn-sm quick-review-btn"
                 data-email-id="{{ item.email_id }}"
                 data-status="PRIORITY"

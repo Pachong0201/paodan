@@ -22,6 +22,10 @@ from .view_models import (
     DisclosureReviewItem,
     EmailDetail,
     EmailListItem,
+    FEEDBACK_REASON_LABELS,
+    FEEDBACK_RULE_HINTS,
+    FEEDBACK_TYPE_LABELS,
+    FeedbackSampleItem,
     NamedChannelInfo,
     PRIORITY_RANK,
     PUBLIC_STATUS_LABELS,
@@ -542,11 +546,73 @@ def get_review(conn: sqlite3.Connection, email_id: str) -> ReviewState:
         public_status=str(dr["public_status"] or "UNCHECKED") if "public_status" in dr_keys else "UNCHECKED",
         public_evidence_note=str(dr["public_evidence_note"] or "") if "public_evidence_note" in dr_keys else "",
         public_checked_at=str(dr["public_checked_at"] or "") if "public_checked_at" in dr_keys else "",
+        ai_disclosure_status=str(dr["ai_disclosure_status"] or "") if "ai_disclosure_status" in dr_keys else "",
+        ai_disclosure_note=str(dr["ai_disclosure_note"] or "") if "ai_disclosure_note" in dr_keys else "",
+        ai_disclosure_model=str(dr["ai_disclosure_model"] or "") if "ai_disclosure_model" in dr_keys else "",
+        ai_disclosure_at=str(dr["ai_disclosure_at"] or "") if "ai_disclosure_at" in dr_keys else "",
+    )
+
+
+def _auto_record_feedback(conn: sqlite3.Connection, email_id: str,
+                          review_status: str, editor_note: str,
+                          reason_tag: str = "") -> None:
+    """当人工复核结论与系统分级明显冲突（高分误报 / 低分漏报）或显式提供原因时，自动沉淀到 feedback_samples。"""
+    if not _table_exists(conn, "feedback_samples"):
+        return
+    row = conn.execute(
+        """SELECT e.subject,
+                  COALESCE(sc.priority,'D') AS priority,
+                  COALESCE(sc.final_score,0) AS final_score,
+                  rq.summary_zh
+           FROM emails e
+           LEFT JOIN scores sc ON sc.email_id=e.email_id
+           LEFT JOIN review_queue rq ON rq.email_id=e.email_id
+           WHERE e.email_id=?""",
+        (email_id,),
+    ).fetchone()
+    if row is None:
+        return
+    prio = str(row["priority"] or "D").upper()
+    score = float(row["final_score"] or 0.0)
+    feedback_type = ""
+    if review_status in ("FALSE_POSITIVE", "LOW_VALUE") and prio in ("S", "A", "B"):
+        feedback_type = "FALSE_POSITIVE"
+    elif review_status in ("PRIORITY", "VERIFIED") and prio in ("C", "D"):
+        feedback_type = "FALSE_NEGATIVE"
+    elif review_status == "FALSE_POSITIVE":
+        feedback_type = "FALSE_POSITIVE"
+    elif not reason_tag:
+        return
+    else:
+        feedback_type = "CONFIRMED_HIT"
+
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    safe_subj = dashboard_safe_text(str(row["subject"] or ""))[:240]
+    safe_summary = dashboard_safe_text(str(row["summary_zh"] or ""))[:600]
+    safe_note = dashboard_safe_text(str(editor_note or ""))[:2000]
+    tag = str(reason_tag or "").strip().upper()
+    conn.execute(
+        """INSERT INTO feedback_samples
+           (email_id, feedback_type, reason_tag, system_priority, system_score,
+            review_status, editor_note, subject_snapshot, summary_snapshot, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(email_id) DO UPDATE SET
+             feedback_type=excluded.feedback_type,
+             reason_tag=CASE WHEN excluded.reason_tag != '' THEN excluded.reason_tag ELSE feedback_samples.reason_tag END,
+             system_priority=excluded.system_priority,
+             system_score=excluded.system_score,
+             review_status=excluded.review_status,
+             editor_note=excluded.editor_note,
+             subject_snapshot=excluded.subject_snapshot,
+             summary_snapshot=excluded.summary_snapshot,
+             updated_at=excluded.updated_at""",
+        (email_id, feedback_type, tag, prio, score,
+         review_status, safe_note, safe_subj, safe_summary, now, now),
     )
 
 
 def save_review(conn: sqlite3.Connection, email_id: str, review_status: str,
-                editor_note: str) -> ReviewState:
+                editor_note: str, reason_tag: str = "") -> ReviewState:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     # 原子 UPSERT：并发 POST 不会因先查后写产生 UNIQUE 冲突；不覆盖已有公开性审查字段。
     conn.execute(
@@ -559,6 +625,7 @@ def save_review(conn: sqlite3.Connection, email_id: str, review_status: str,
              reviewed_at=excluded.reviewed_at,
              updated_at=excluded.updated_at""",
         (email_id, review_status, editor_note, now, now, now))
+    _auto_record_feedback(conn, email_id, review_status, editor_note, reason_tag=reason_tag)
     return get_review(conn, email_id)
 
 
@@ -578,6 +645,27 @@ def save_disclosure_review(conn: sqlite3.Connection, email_id: str,
              updated_at=excluded.updated_at""",
         (email_id, "PRIORITY", "", now, now, now,
          public_status, public_evidence_note, now))
+    return get_review(conn, email_id)
+
+
+def save_ai_disclosure_review(conn: sqlite3.Connection, email_id: str,
+                              ai_status: str, ai_note: str,
+                              ai_model: str = "") -> ReviewState:
+    """保存 LLM API 公开性复核建议，不覆盖编辑最终确认的 public_status。"""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn.execute(
+        """INSERT INTO dashboard_reviews
+           (email_id, review_status, editor_note, reviewed_at, updated_at, created_at,
+            ai_disclosure_status, ai_disclosure_note, ai_disclosure_model, ai_disclosure_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(email_id) DO UPDATE SET
+             ai_disclosure_status=excluded.ai_disclosure_status,
+             ai_disclosure_note=excluded.ai_disclosure_note,
+             ai_disclosure_model=excluded.ai_disclosure_model,
+             ai_disclosure_at=excluded.ai_disclosure_at,
+             updated_at=excluded.updated_at""",
+        (email_id, "PRIORITY", "", now, now, now,
+         ai_status, ai_note, ai_model, now))
     return get_review(conn, email_id)
 
 
@@ -639,6 +727,9 @@ def get_workflow_counts(conn: sqlite3.Connection) -> Dict[str, int]:
            WHERE dr.review_status IN ('PRIORITY','VERIFIED')
              AND dr.public_status='PUBLIC_OLD'"""
     )
+    feedback_total = 0
+    if _table_exists(conn, "feedback_samples"):
+        feedback_total = one("SELECT COUNT(*) FROM feedback_samples")
     return {
         "ready_import_files": ready_import_files,
         "active_jobs": active_jobs,
@@ -647,6 +738,7 @@ def get_workflow_counts(conn: sqlite3.Connection) -> Dict[str, int]:
         "pending_disclosure": pending_disclosure,
         "ready_export": ready_export,
         "public_old_count": public_old_count,
+        "feedback_total": feedback_total,
     }
 
 
@@ -727,6 +819,10 @@ def list_disclosure_queue(conn: sqlite3.Connection,
                   COALESCE(dr.public_status,'UNCHECKED') AS public_status,
                   COALESCE(dr.public_evidence_note,'') AS public_evidence_note,
                   COALESCE(dr.public_checked_at,'') AS public_checked_at,
+                  COALESCE(dr.ai_disclosure_status,'') AS ai_disclosure_status,
+                  COALESCE(dr.ai_disclosure_note,'') AS ai_disclosure_note,
+                  COALESCE(dr.ai_disclosure_model,'') AS ai_disclosure_model,
+                  COALESCE(dr.ai_disclosure_at,'') AS ai_disclosure_at,
                   ll.llm_json,
                   rm.result_json
            FROM dashboard_reviews dr
@@ -857,6 +953,11 @@ def list_disclosure_queue(conn: sqlite3.Connection,
             public_status_label=PUBLIC_STATUS_LABELS.get(ps, ps),
             public_evidence_note=dashboard_safe_text(r["public_evidence_note"] or ""),
             public_checked_at=str(r["public_checked_at"] or ""),
+            ai_disclosure_status=str(r["ai_disclosure_status"] or ""),
+            ai_disclosure_status_label=PUBLIC_STATUS_LABELS.get(str(r["ai_disclosure_status"] or ""), ""),
+            ai_disclosure_note=dashboard_safe_text(r["ai_disclosure_note"] or ""),
+            ai_disclosure_model=str(r["ai_disclosure_model"] or ""),
+            ai_disclosure_at=str(r["ai_disclosure_at"] or ""),
             processed_at=str(r["processed_at"] or ""),
             evidence_stage=stage,
             old_news_signals=old_signals[:8],
@@ -920,3 +1021,125 @@ def list_export_candidates(conn: sqlite3.Connection,
 def get_categories() -> List[str]:
     from .view_models import _load_category_labels
     return sorted(_load_category_labels().keys())
+
+
+def list_feedback_samples(conn: sqlite3.Connection,
+                          feedback_type: str = "ALL",
+                          reason_tag: str = "",
+                          limit: int = 200) -> List[FeedbackSampleItem]:
+    if not _table_exists(conn, "feedback_samples"):
+        return []
+    where: List[str] = []
+    params: List[Any] = []
+    ft = str(feedback_type or "ALL").strip().upper()
+    if ft and ft != "ALL":
+        where.append("feedback_type=?")
+        params.append(ft)
+    rt = str(reason_tag or "").strip().upper()
+    if rt and rt != "ALL":
+        where.append("reason_tag=?")
+        params.append(rt)
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    params.append(max(1, min(int(limit or 200), 1000)))
+    rows = conn.execute(
+        f"""SELECT id, email_id, feedback_type, reason_tag, system_priority, system_score,
+                   review_status, editor_note, subject_snapshot, summary_snapshot,
+                   created_at, updated_at
+            FROM feedback_samples
+            {where_sql}
+            ORDER BY updated_at DESC, id DESC
+            LIMIT ?""",
+        tuple(params),
+    ).fetchall()
+    out: List[FeedbackSampleItem] = []
+    for r in rows:
+        ftype = str(r["feedback_type"] or "")
+        rtag = str(r["reason_tag"] or "")
+        rstatus = str(r["review_status"] or "")
+        out.append(FeedbackSampleItem(
+            id=int(r["id"]),
+            email_id=str(r["email_id"]),
+            feedback_type=ftype,
+            feedback_type_label=FEEDBACK_TYPE_LABELS.get(ftype, ftype),
+            reason_tag=rtag,
+            reason_tag_label=FEEDBACK_REASON_LABELS.get(rtag, rtag or "待标注原因"),
+            system_priority=str(r["system_priority"] or ""),
+            system_score=float(r["system_score"] or 0.0),
+            review_status=rstatus,
+            review_status_label=REVIEW_STATUS_LABELS.get(rstatus, rstatus),
+            editor_note=dashboard_safe_text(str(r["editor_note"] or "")),
+            subject_snapshot=dashboard_safe_text(str(r["subject_snapshot"] or "")),
+            summary_snapshot=dashboard_safe_text(str(r["summary_snapshot"] or "")),
+            created_at=str(r["created_at"] or ""),
+            updated_at=str(r["updated_at"] or ""),
+        ))
+    return out
+
+
+def get_feedback_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
+    stats: Dict[str, Any] = {
+        "total": 0,
+        "fp_count": 0,
+        "fn_count": 0,
+        "confirmed_count": 0,
+        "untagged_count": 0,
+        "reason_counts": [],
+        "recommendations": [],
+    }
+    if not _table_exists(conn, "feedback_samples"):
+        return stats
+    rows = conn.execute(
+        "SELECT feedback_type, reason_tag, COUNT(*) AS cnt "
+        "FROM feedback_samples GROUP BY feedback_type, reason_tag"
+    ).fetchall()
+    by_reason: Dict[str, int] = {}
+    for r in rows:
+        cnt = int(r["cnt"] or 0)
+        ftype = str(r["feedback_type"] or "")
+        rtag = str(r["reason_tag"] or "")
+        stats["total"] += cnt
+        if ftype == "FALSE_POSITIVE":
+            stats["fp_count"] += cnt
+        elif ftype == "FALSE_NEGATIVE":
+            stats["fn_count"] += cnt
+        else:
+            stats["confirmed_count"] += cnt
+        if not rtag:
+            stats["untagged_count"] += cnt
+        else:
+            by_reason[rtag] = by_reason.get(rtag, 0) + cnt
+    sorted_reasons = sorted(by_reason.items(), key=lambda kv: (-kv[1], kv[0]))
+    stats["reason_counts"] = [
+        {
+            "tag": k,
+            "label": FEEDBACK_REASON_LABELS.get(k, k),
+            "count": v,
+            "hint": FEEDBACK_RULE_HINTS.get(k, ""),
+        }
+        for k, v in sorted_reasons
+    ]
+    stats["recommendations"] = stats["reason_counts"][:3]
+    return stats
+
+
+def update_feedback_sample(conn: sqlite3.Connection, email_id: str,
+                           reason_tag: str, editor_note: str) -> bool:
+    if not _table_exists(conn, "feedback_samples"):
+        return False
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    safe_note = dashboard_safe_text(str(editor_note or ""))[:2000]
+    cur = conn.execute(
+        """UPDATE feedback_samples
+           SET reason_tag=?, editor_note=?, updated_at=?
+           WHERE email_id=?""",
+        (str(reason_tag or "").strip().upper(), safe_note, now, email_id),
+    )
+    return cur.rowcount > 0
+
+
+def delete_feedback_sample(conn: sqlite3.Connection, email_id: str) -> bool:
+    if not _table_exists(conn, "feedback_samples"):
+        return False
+    cur = conn.execute("DELETE FROM feedback_samples WHERE email_id=?", (email_id,))
+    return cur.rowcount > 0
+

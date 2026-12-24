@@ -90,7 +90,7 @@ def test_migration_006_adds_disclosure_columns_and_preserves_data(tmp_path):
     ver = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     row = conn.execute("SELECT * FROM dashboard_reviews WHERE email_id='m1'").fetchone()
     conn.close()
-    assert ver == SCHEMA_VERSION == 6
+    assert ver == SCHEMA_VERSION and ver >= 6
     assert row["review_status"] == "PRIORITY"
     assert row["editor_note"] == "旧备注"
     assert row["public_status"] == "UNCHECKED"

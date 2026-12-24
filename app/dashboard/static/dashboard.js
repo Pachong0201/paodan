@@ -82,12 +82,48 @@
   }
 
   if (importForm) {
+    const progressBox = document.getElementById('import-progress-box');
+    const progressPhase = document.getElementById('import-progress-phase');
+    const progressPct = document.getElementById('import-progress-pct');
+    const progressFill = document.getElementById('import-progress-fill');
+    const progressDetail = document.getElementById('import-progress-detail');
+    const cancelBtn = document.getElementById('import-cancel-btn');
+    let activeXhr = null;
+
+    function formatEta(seconds) {
+      if (!isFinite(seconds) || seconds <= 0) return '计算中…';
+      if (seconds < 60) return Math.ceil(seconds) + ' 秒';
+      const mins = Math.floor(seconds / 60);
+      const secs = Math.ceil(seconds % 60);
+      return mins + ' 分 ' + secs + ' 秒';
+    }
+
+    function resetUploadButtons(allBtns, submitter) {
+      allBtns.forEach(function (b) {
+        b.disabled = false;
+        if (b.dataset.origLabel) b.textContent = b.dataset.origLabel;
+      });
+      if (submitter && submitter.dataset.origLabel) {
+        submitter.textContent = submitter.dataset.origLabel;
+      }
+      if (cancelBtn) cancelBtn.disabled = false;
+    }
+
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', function () {
+        if (activeXhr) {
+          activeXhr.abort();
+        }
+      });
+    }
+
     importForm.addEventListener('submit', function (e) {
+      e.preventDefault();
       const input = importForm.querySelector('input[type="file"]');
       const status = document.getElementById('import-status');
       const submitter = e.submitter || importForm.querySelector('button[type="submit"]');
+      const allBtns = Array.from(importForm.querySelectorAll('button[type="submit"]'));
       if (input && (!input.files || input.files.length === 0)) {
-        e.preventDefault();
         if (status) {
           status.textContent = '请先选择至少一个 .eml 或 .zip 文件。';
           status.className = 'import-error';
@@ -99,17 +135,122 @@
       if (input && input.files) {
         for (const f of input.files) totalBytes += f.size || 0;
       }
-      if (status) {
-        status.className = 'notice';
-        status.textContent = '正在上传并处理 ' + count + ' 个文件（约 ' + formatSize(totalBytes) + '），大压缩包需要一些时间，请勿关闭页面…';
+
+      const fd = new FormData(importForm);
+      if (submitter && submitter.name) {
+        fd.set(submitter.name, submitter.value || '');
       }
-      const allBtns = importForm.querySelectorAll('button[type="submit"]');
-      const labelText = submitter && submitter.dataset.submitLabel ? submitter.dataset.submitLabel : '上传中…';
-      // 延后禁用按钮，确保被点击按钮的 name/value（如 auto_start=1）随表单正常提交。
-      setTimeout(function () {
-        allBtns.forEach(function (b) { b.disabled = true; });
-        if (submitter) submitter.textContent = labelText;
-      }, 0);
+
+      allBtns.forEach(function (b) {
+        if (!b.dataset.origLabel) b.dataset.origLabel = b.textContent;
+        b.disabled = true;
+      });
+      if (submitter && submitter.dataset.submitLabel) {
+        submitter.textContent = submitter.dataset.submitLabel;
+      }
+      if (status) {
+        status.className = 'hint';
+        status.textContent = '';
+      }
+      if (progressBox) progressBox.hidden = false;
+      if (progressPhase) progressPhase.textContent = '正在上传 ' + count + ' 个文件…';
+      if (progressPct) progressPct.textContent = '0%';
+      if (progressFill) {
+        progressFill.style.width = '0%';
+        progressFill.classList.remove('is-indeterminate');
+      }
+      if (progressDetail) {
+        progressDetail.textContent = '0 MB / ' + formatSize(totalBytes);
+      }
+
+      const xhr = new XMLHttpRequest();
+      activeXhr = xhr;
+      const startedAt = Date.now();
+      xhr.open('POST', importForm.getAttribute('action') || '/import', true);
+
+      xhr.upload.addEventListener('progress', function (evt) {
+        const total = evt.lengthComputable && evt.total > 0 ? evt.total : totalBytes;
+        const loaded = evt.loaded || 0;
+        const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        const elapsed = Math.max(0.2, (Date.now() - startedAt) / 1000);
+        const speed = loaded / elapsed;
+        const remain = speed > 0 && total > loaded ? (total - loaded) / speed : 0;
+
+        if (progressPct) progressPct.textContent = pct + '%';
+        if (progressFill) progressFill.style.width = pct + '%';
+        if (loaded >= total && total > 0) {
+          if (progressPhase) progressPhase.textContent = '上传完成，服务器正在解压、SHA256 去重与入库…';
+          if (progressFill) progressFill.classList.add('is-indeterminate');
+          if (progressDetail) progressDetail.textContent = '已传完 ' + formatSize(total) + '，大压缩包解压可能需要数十秒，请勿关闭页面';
+          if (cancelBtn) cancelBtn.disabled = true;
+        } else {
+          if (progressDetail) {
+            progressDetail.textContent =
+              formatSize(loaded) + ' / ' + formatSize(total) +
+              ' · ' + formatSize(speed) + '/s · 预计剩余 ' + formatEta(remain);
+          }
+        }
+      });
+
+      xhr.addEventListener('load', function () {
+        activeXhr = null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (progressPhase) progressPhase.textContent = '处理完成，正在刷新结果…';
+          if (progressPct) progressPct.textContent = '100%';
+          if (progressFill) {
+            progressFill.classList.remove('is-indeterminate');
+            progressFill.style.width = '100%';
+          }
+          const finalUrl = xhr.responseURL || '';
+          if (finalUrl && new URL(finalUrl, window.location.href).pathname !== window.location.pathname) {
+            window.location.href = finalUrl;
+            return;
+          }
+          document.open();
+          document.write(xhr.responseText);
+          document.close();
+          return;
+        }
+        resetUploadButtons(allBtns, submitter);
+        if (progressFill) progressFill.classList.remove('is-indeterminate');
+        if (progressPhase) progressPhase.textContent = '上传失败（HTTP ' + xhr.status + '）';
+        let errText = '上传失败，请重试。';
+        if (xhr.status === 413) {
+          errText = '文件超过当前上传上限（单次最多 2048 MB / 单封邮件 100 MB），请拆分压缩包后再试。';
+        } else if (xhr.status === 400) {
+          errText = '文件格式或压缩包校验未通过，请确认仅上传 .zip 或 .eml 文件。';
+        }
+        if (progressDetail) progressDetail.textContent = errText;
+        if (status) {
+          status.className = 'import-error';
+          status.textContent = errText;
+        }
+        showToast(errText, 'error');
+      });
+
+      xhr.addEventListener('error', function () {
+        activeXhr = null;
+        resetUploadButtons(allBtns, submitter);
+        if (progressFill) progressFill.classList.remove('is-indeterminate');
+        if (progressPhase) progressPhase.textContent = '网络中断，上传失败';
+        if (progressDetail) progressDetail.textContent = '请确认本地操作台窗口仍在运行后重试。';
+        showToast('网络异常，上传失败', 'error');
+      });
+
+      xhr.addEventListener('abort', function () {
+        activeXhr = null;
+        resetUploadButtons(allBtns, submitter);
+        if (progressFill) {
+          progressFill.classList.remove('is-indeterminate');
+          progressFill.style.width = '0%';
+        }
+        if (progressPct) progressPct.textContent = '0%';
+        if (progressPhase) progressPhase.textContent = '已取消上传';
+        if (progressDetail) progressDetail.textContent = '你可以重新选择文件后再上传。';
+        showToast('已取消上传', 'ok');
+      });
+
+      xhr.send(fd);
     });
   }
 
@@ -153,9 +294,13 @@
       const statusVal = btn.dataset.status;
       const noteVal = btn.dataset.note || '';
       if (!emailId || !statusVal || !sharedCsrf) return;
+      const cardEl = btn.closest('[data-email-card]');
+      const reasonEl = cardEl ? cardEl.querySelector('[data-reason-select]') : null;
+      const reasonVal = reasonEl ? reasonEl.value : '';
       const fd = new FormData();
       fd.append('status', statusVal);
       fd.append('editor_note', noteVal);
+      if (reasonVal) fd.append('reason_tag', reasonVal);
       fd.append('csrf_token', sharedCsrf);
       btn.disabled = true;
       try {
@@ -280,6 +425,164 @@
           btn.disabled = false;
         }
       });
+    });
+
+    // AI single disclosure check
+    const aiBtn = dform.querySelector('.ai-disclosure-btn');
+    const aiBox = (card || dform).querySelector('[data-ai-box]');
+    const aiBadge = (card || dform).querySelector('[data-ai-status-badge]');
+    const aiMeta = (card || dform).querySelector('[data-ai-meta]');
+    const aiNote = (card || dform).querySelector('[data-ai-note]');
+    const aiAdopt = (card || dform).querySelector('.ai-adopt-btn');
+
+    function renderAiResult(data) {
+      if (aiBox) aiBox.hidden = false;
+      if (aiBadge) {
+        aiBadge.textContent = data.ai_disclosure_status_label || data.ai_disclosure_status || '';
+        aiBadge.className = 'badge pub-' + String(data.ai_disclosure_status || 'unchecked').toLowerCase();
+      }
+      if (aiMeta) {
+        const ts = String(data.ai_disclosure_at || '').slice(0, 19).replace('T', ' ');
+        aiMeta.textContent = '模型：' + (data.ai_disclosure_model || '') + (ts ? ' · ' + ts : '');
+      }
+      if (aiNote) aiNote.textContent = data.ai_disclosure_note || '';
+      if (aiAdopt) aiAdopt.dataset.aiStatus = data.ai_disclosure_status || '';
+    }
+
+    if (aiBtn) {
+      aiBtn.addEventListener('click', async function () {
+        if (aiBtn.dataset.disabledReason) {
+          showToast(aiBtn.dataset.disabledReason, 'error');
+          return;
+        }
+        const fd = new FormData();
+        fd.append('csrf_token', csrfEl ? csrfEl.value : '');
+        const oldText = aiBtn.textContent;
+        aiBtn.disabled = true;
+        aiBtn.textContent = 'AI 复核中…';
+        try {
+          const res = await fetch('/emails/' + encodeURIComponent(emailId) + '/disclosure/ai-check', {
+            method: 'POST',
+            body: fd,
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (!res.ok) {
+            showToast(data.detail || 'AI 公开性复核失败', 'error');
+            return;
+          }
+          renderAiResult(data);
+          showToast('AI 建议：' + (data.ai_disclosure_status_label || data.ai_disclosure_status), 'ok');
+        } catch (err) {
+          showToast('网络异常，AI 复核失败', 'error');
+        } finally {
+          aiBtn.disabled = false;
+          aiBtn.textContent = oldText;
+        }
+      });
+    }
+
+    if (aiAdopt) {
+      aiAdopt.addEventListener('click', function () {
+        const suggested = aiAdopt.dataset.aiStatus || '';
+        if (!suggested) return;
+        if (noteEl && aiNote && aiNote.textContent) {
+          noteEl.value = aiNote.textContent;
+        }
+        const targetBtn = dform.querySelector('.disclosure-decision-btn[data-public-status="' + suggested + '"]');
+        if (targetBtn) targetBtn.click();
+      });
+    }
+  });
+
+  // ---------- Step 4: Batch AI disclosure check ----------
+  const aiBatchBtn = document.getElementById('ai-disclosure-batch-btn');
+  if (aiBatchBtn) {
+    aiBatchBtn.addEventListener('click', async function () {
+      if (aiBatchBtn.dataset.disabledReason) {
+        showToast(aiBatchBtn.dataset.disabledReason, 'error');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('csrf_token', aiBatchBtn.dataset.csrfToken || '');
+      fd.append('limit', '20');
+      const oldText = aiBatchBtn.textContent;
+      aiBatchBtn.disabled = true;
+      aiBatchBtn.textContent = 'AI 批量复核中…';
+      try {
+        const res = await fetch('/disclosure/ai-check-batch', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '批量 AI 复核失败', 'error');
+          return;
+        }
+        if ((data.checked || 0) > 0) {
+          showToast('已完成 ' + data.checked + ' 封 AI 公开性复核，正在刷新…', 'ok');
+          setTimeout(function () { window.location.reload(); }, 600);
+        } else {
+          const msg = (data.errors && data.errors[0] && data.errors[0].error) || '没有可复核的待查邮件';
+          showToast(msg, 'error');
+        }
+      } catch (err) {
+        showToast('网络异常，批量复核失败', 'error');
+      } finally {
+        aiBatchBtn.disabled = false;
+        aiBatchBtn.textContent = oldText;
+      }
+    });
+  }
+
+  // ---------- Feedback samples edit/delete ----------
+  document.querySelectorAll('.feedback-edit-form').forEach(function (fform) {
+    const emailId = fform.dataset.emailId;
+    const msgEl = fform.querySelector('[data-feedback-msg]');
+    fform.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const fd = new FormData(fform);
+      try {
+        const res = await fetch('/feedback/' + encodeURIComponent(emailId), {
+          method: 'POST',
+          body: fd,
+        });
+        if (!res.ok) {
+          if (msgEl) msgEl.textContent = '保存失败';
+          showToast('保存归因失败', 'error');
+          return;
+        }
+        if (msgEl) msgEl.textContent = '已保存归因';
+        showToast('误判归因已保存', 'ok');
+      } catch (err) {
+        if (msgEl) msgEl.textContent = '保存失败';
+        showToast('网络异常，保存失败', 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('.feedback-delete-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      const emailId = btn.dataset.emailId;
+      const card = btn.closest('[data-feedback-card]');
+      const form = btn.closest('.feedback-edit-form');
+      const csrfEl = form ? form.querySelector('input[name="csrf_token"]') : null;
+      if (!emailId || !csrfEl) return;
+      const fd = new FormData();
+      fd.append('csrf_token', csrfEl.value);
+      btn.disabled = true;
+      try {
+        const res = await fetch('/feedback/' + encodeURIComponent(emailId) + '/delete', {
+          method: 'POST',
+          body: fd,
+        });
+        if (res.ok && card) {
+          card.remove();
+          showToast('已移除该误判样本', 'ok');
+        } else {
+          showToast('移除失败', 'error');
+          btn.disabled = false;
+        }
+      } catch (err) {
+        showToast('网络异常，移除失败', 'error');
+        btn.disabled = false;
+      }
     });
   });
 

@@ -1,16 +1,18 @@
 """人工审核 Review API。"""
 from __future__ import annotations
 
+import json
 import os
 from typing import List, Optional
 
 import secrets
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
+from ...workbench.disclosure_ai import AIDisclosureError, run_ai_disclosure_check
 from ...workbench.review_export import (
     NoReviewedEmailsError,
     create_review_export_zip,
@@ -18,8 +20,21 @@ from ...workbench.review_export import (
     normalize_public_filter,
 )
 from ..db import connect_dashboard
-from ..queries import get_review, save_disclosure_review, save_review
-from ..schemas import validate_disclosure_input, validate_review_input
+from ..queries import (
+    delete_feedback_sample,
+    get_review,
+    list_disclosure_queue,
+    list_feedback_samples,
+    save_ai_disclosure_review,
+    save_disclosure_review,
+    save_review,
+    update_feedback_sample,
+)
+from ..schemas import (
+    validate_disclosure_input,
+    validate_feedback_input,
+    validate_review_input,
+)
 from ..security_utils import _is_allowed_origin, verify_csrf
 
 router = APIRouter()
@@ -29,6 +44,7 @@ router = APIRouter()
 def review_post(request: Request, email_id: str,
                 status: str = Form(...),
                 editor_note: str = Form(""),
+                reason_tag: str = Form(""),
                 csrf_token: Optional[str] = Form(None)):
     expected = str(getattr(request.app.state, "csrf_token", "") or "")
     if not csrf_token or not expected or not secrets.compare_digest(str(csrf_token), expected):
@@ -41,6 +57,7 @@ def review_post(request: Request, email_id: str,
         raise HTTPException(status_code=404, detail="not found")
     try:
         data = validate_review_input(status, editor_note)
+        fb = validate_feedback_input(reason_tag)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     with connect_dashboard(request.app.state.db_path) as conn:
@@ -48,7 +65,10 @@ def review_post(request: Request, email_id: str,
         exists = conn.execute("SELECT 1 FROM emails WHERE email_id=?", (email_id,)).fetchone()
         if exists is None:
             raise HTTPException(status_code=404, detail="not found")
-        review = save_review(conn, email_id, data["review_status"], data["editor_note"])
+        review = save_review(
+            conn, email_id, data["review_status"], data["editor_note"],
+            reason_tag=fb["reason_tag"],
+        )
         conn.commit()
     return {
         "email_id": email_id,
@@ -139,3 +159,171 @@ def export_reviewed(
         filename=filename,
         background=BackgroundTask(lambda p=zip_path: os.path.exists(p) and os.unlink(p)),
     )
+
+
+def _run_single_ai_disclosure(db_path, email_id: str) -> dict:
+    with connect_dashboard(db_path) as conn:
+        items, _, _ = list_disclosure_queue(conn, public_filter="ALL", page=1, page_size=500)
+        target_item = next((it for it in items if it.email_id == email_id), None)
+        row = conn.execute(
+            "SELECT subject, body_text FROM emails WHERE email_id=?", (email_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="not found")
+        if target_item is None:
+            sc = conn.execute(
+                "SELECT priority, final_score FROM scores WHERE email_id=?", (email_id,)
+            ).fetchone()
+            rq = conn.execute(
+                "SELECT summary_zh FROM review_queue WHERE email_id=?", (email_id,)
+            ).fetchone()
+            dr = conn.execute(
+                "SELECT editor_note FROM dashboard_reviews WHERE email_id=?", (email_id,)
+            ).fetchone()
+            subject = str(row["subject"] or "")
+            summary = str(rq["summary_zh"] or "") if rq else ""
+            priority = str(sc["priority"] or "D") if sc else "D"
+            final_score = float(sc["final_score"] or 0.0) if sc else 0.0
+            editor_note = str(dr["editor_note"] or "") if dr else ""
+            known_hits = []
+            old_signals = []
+            new_signals = []
+        else:
+            subject = target_item.subject
+            summary = target_item.summary
+            priority = target_item.priority
+            final_score = target_item.final_score
+            editor_note = target_item.editor_note
+            known_hits = target_item.known_case_hits
+            old_signals = target_item.old_news_signals
+            new_signals = target_item.new_info_signals
+        raw_body = str(row["body_text"] or "")
+
+    result = run_ai_disclosure_check(
+        db_path=db_path,
+        subject=subject,
+        summary=summary,
+        body_text=raw_body,
+        priority=priority,
+        final_score=final_score,
+        editor_note=editor_note,
+        known_case_hits=known_hits,
+        old_news_signals=old_signals,
+        new_info_signals=new_signals,
+    )
+    formatted_note = result.format_note()
+    with connect_dashboard(db_path) as conn:
+        review = save_ai_disclosure_review(
+            conn, email_id, result.suggested_status, formatted_note, ai_model=result.model
+        )
+        conn.commit()
+    return {
+        "email_id": email_id,
+        "ai_disclosure_status": review.ai_disclosure_status,
+        "ai_disclosure_status_label": review.ai_disclosure_status_label,
+        "ai_disclosure_note": review.ai_disclosure_note,
+        "ai_disclosure_model": review.ai_disclosure_model,
+        "ai_disclosure_at": review.ai_disclosure_at,
+        "confidence": result.confidence,
+    }
+
+
+@router.post("/emails/{email_id}/disclosure/ai-check")
+def disclosure_ai_check(request: Request, email_id: str,
+                        csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    try:
+        return _run_single_ai_disclosure(request.app.state.db_path, email_id)
+    except AIDisclosureError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/disclosure/ai-check-batch")
+def disclosure_ai_check_batch(request: Request,
+                              csrf_token: Optional[str] = Form(None),
+                              limit: int = Form(20)):
+    verify_csrf(request, csrf_token)
+    safe_limit = max(1, min(int(limit or 20), 50))
+    db_path = request.app.state.db_path
+    with connect_dashboard(db_path) as conn:
+        items, _, _ = list_disclosure_queue(
+            conn, public_filter="UNCHECKED", page=1, page_size=safe_limit)
+    email_ids = [it.email_id for it in items]
+    if not email_ids:
+        return {"checked": 0, "failed": 0, "results": [], "errors": []}
+    results = []
+    errors = []
+    for eid in email_ids:
+        try:
+            results.append(_run_single_ai_disclosure(db_path, eid))
+        except AIDisclosureError as exc:
+            errors.append({"email_id": eid, "error": str(exc)})
+            # API Key 缺失或策略未授权时立即中止，避免无意义循环。
+            if "API Key" in str(exc) or "安全策略" in str(exc) or "尚未配置" in str(exc):
+                break
+    return {
+        "checked": len(results),
+        "failed": len(errors),
+        "results": results,
+        "errors": errors,
+    }
+
+
+@router.post("/feedback/{email_id}")
+def feedback_update(request: Request, email_id: str,
+                    reason_tag: str = Form(""),
+                    editor_note: str = Form(""),
+                    csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    try:
+        data = validate_feedback_input(reason_tag, editor_note)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    with connect_dashboard(request.app.state.db_path) as conn:
+        ok = update_feedback_sample(conn, email_id, data["reason_tag"], data["editor_note"])
+        conn.commit()
+    if not ok:
+        raise HTTPException(status_code=404, detail="feedback sample not found")
+    return {"email_id": email_id, "reason_tag": data["reason_tag"], "ok": True}
+
+
+@router.post("/feedback/{email_id}/delete")
+def feedback_delete(request: Request, email_id: str,
+                    csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    with connect_dashboard(request.app.state.db_path) as conn:
+        ok = delete_feedback_sample(conn, email_id)
+        conn.commit()
+    if not ok:
+        raise HTTPException(status_code=404, detail="feedback sample not found")
+    return {"email_id": email_id, "deleted": True}
+
+
+@router.get("/feedback/export")
+def feedback_export(request: Request,
+                    format: str = Query("jsonl"),
+                    feedback_type: str = Query("ALL")):
+    with connect_dashboard(request.app.state.db_path) as conn:
+        samples = list_feedback_samples(conn, feedback_type=feedback_type, limit=1000)
+    payload = [s.to_dict() for s in samples]
+    fmt = str(format or "jsonl").strip().lower()
+    if fmt == "json":
+        body = json.dumps(payload, ensure_ascii=False, indent=2)
+        return Response(
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="feedback_samples.json"'},
+        )
+    lines = [json.dumps(item, ensure_ascii=False) for item in payload]
+    return Response(
+        content="\n".join(lines) + ("\n" if lines else ""),
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="feedback_samples.jsonl"'},
+    )
+

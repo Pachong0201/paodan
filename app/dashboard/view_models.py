@@ -23,6 +23,31 @@ PUBLIC_STATUS_LABELS = {
     "PARTIAL_NEW": "部分公开（含新证）",
     "PUBLIC_OLD": "已公开（旧闻淘汰）",
 }
+FEEDBACK_TYPE_LABELS = {
+    "FALSE_POSITIVE": "高分误报（FP）",
+    "FALSE_NEGATIVE": "低分漏报（FN）",
+    "CONFIRMED_HIT": "命中确认",
+}
+FEEDBACK_REASON_LABELS = {
+    "NOISE_MISSED": "广告/垃圾/推广未拦截",
+    "OLD_NEWS": "旧闻或已公开事件未识别",
+    "NO_EVIDENCE": "缺乏实锤证据却给高分",
+    "TRIVIAL_CASE": "鸡毛蒜皮/个人私事",
+    "OFF_TARGET": "非公共利益或监督对象",
+    "MISSED_EVIDENCE": "关键证据漏识别（被压分）",
+    "POLICY_CRITICISM_OK": "重要政策批评被误压低",
+    "OTHER": "其他原因",
+}
+FEEDBACK_RULE_HINTS = {
+    "NOISE_MISSED": "建议检查 app/pipeline/screening_pipeline.py 全局噪音门控与 GN05 规则。",
+    "OLD_NEWS": "建议补充 known_cases 旧案库，或在 LLM 提示词中强化旧闻识别。",
+    "NO_EVIDENCE": "建议收紧 app/scoring/scorer.py 与 governance_negative_rules.yaml 的证据门槛。",
+    "TRIVIAL_CASE": "建议收紧 config/news_signal/governance_negative_rules.yaml 的个案封顶规则。",
+    "OFF_TARGET": "建议调整 LLM 提示词中 supervision_target_type（NON_PUBLIC）判定标准。",
+    "MISSED_EVIDENCE": "建议检查附件提取、正则证据库及 FAST_TRACK 保护条件。",
+    "POLICY_CRITICISM_OK": "建议微调 GN06/G12 纯政策批评封顶阈值或补充政策监督关键词。",
+    "OTHER": "建议抽样阅读原文并记录备注，集中归类后调整规则或 Prompt。",
+}
 TRACK_LABELS = {
     "POLITICAL": "政治爆料",
     "GOVERNANCE": "治理民生",
@@ -85,6 +110,10 @@ class ReviewState:
     public_status: str = "UNCHECKED"
     public_evidence_note: str = ""
     public_checked_at: str = ""
+    ai_disclosure_status: str = ""
+    ai_disclosure_note: str = ""
+    ai_disclosure_model: str = ""
+    ai_disclosure_at: str = ""
 
     @property
     def status_label(self) -> str:
@@ -93,6 +122,10 @@ class ReviewState:
     @property
     def public_status_label(self) -> str:
         return PUBLIC_STATUS_LABELS.get(self.public_status, self.public_status)
+
+    @property
+    def ai_disclosure_status_label(self) -> str:
+        return PUBLIC_STATUS_LABELS.get(self.ai_disclosure_status, self.ai_disclosure_status)
 
 
 @dataclass
@@ -135,6 +168,11 @@ class DisclosureReviewItem:
     public_status_label: str = "待查公开性"
     public_evidence_note: str = ""
     public_checked_at: str = ""
+    ai_disclosure_status: str = ""
+    ai_disclosure_status_label: str = ""
+    ai_disclosure_note: str = ""
+    ai_disclosure_model: str = ""
+    ai_disclosure_at: str = ""
     processed_at: str = ""
     evidence_stage: str = ""
     old_news_signals: List[str] = field(default_factory=list)
@@ -142,6 +180,28 @@ class DisclosureReviewItem:
     known_case_hits: List[Dict[str, str]] = field(default_factory=list)
     search_query: str = ""
     has_public_warning: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class FeedbackSampleItem:
+    id: int
+    email_id: str
+    feedback_type: str
+    feedback_type_label: str
+    reason_tag: str = ""
+    reason_tag_label: str = ""
+    system_priority: str = ""
+    system_score: float = 0.0
+    review_status: str = ""
+    review_status_label: str = ""
+    editor_note: str = ""
+    subject_snapshot: str = ""
+    summary_snapshot: str = ""
+    created_at: str = ""
+    updated_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

@@ -58,6 +58,20 @@
         <button type="submit" name="auto_start" value="" class="btn-secondary btn-lg" data-submit-label="正在仅上传导入…">仅上传暂不评分</button>
       </div>
     </div>
+
+    <div id="import-progress-box" class="upload-progress-box" hidden aria-live="polite">
+      <div class="upload-progress-head">
+        <span id="import-progress-phase" class="upload-progress-phase">准备上传…</span>
+        <strong id="import-progress-pct" class="upload-progress-pct">0%</strong>
+      </div>
+      <div class="progress-bar upload-progress-bar">
+        <div id="import-progress-fill" class="progress-fill" data-field="upload-bar"></div>
+      </div>
+      <div class="upload-progress-meta">
+        <span id="import-progress-detail">等待开始</span>
+        <button type="button" id="import-cancel-btn" class="btn-ghost-danger btn-sm">取消上传</button>
+      </div>
+    </div>
   </form>
   <p id="import-status" class="hint" aria-live="polite"></p>
 </section>
