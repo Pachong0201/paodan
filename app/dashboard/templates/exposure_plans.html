@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}曝光方案设计 | 报社爆料筛选操作台{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">高价值传播策划 · 接入大模型 API</div>
+    <h1>高价值邮件曝光方案设计</h1>
+    <p class="page-desc">系统先按题材自动生成规则基准方案，并可调用你在「AI 设置」中配置的 API Key，结合<strong>当下社会热点、舆论动向与时间窗口</strong>，由大模型综合评估最佳<strong>曝光时机、借势切角、高敏感人群、曝光途径、曝光形式与风险对冲</strong>（结果自动保存并随 Markdown 方案包一并导出）。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn-secondary" href="/exposure/export?scope={{ scope }}&amp;profile={{ profile_filter }}">导出方案包（Markdown）</a>
+    <a class="btn-primary" href="/export">前往第 5 步打包导出 →</a>
+  </div>
+</div>
+
+{% if not ai_status.available %}
+<div class="notice warn">
+  <strong>AI 综合曝光评估暂不可用：</strong>{{ ai_status.message }} <a href="/settings">前往 AI 设置填写 API Key →</a>（未配置时仍可查看并导出本地规则基准方案）
+</div>
+{% else %}
+<div class="notice">
+  已连接大模型 API：<code>{{ ai_status.model }}</code>。所有发送给模型的内容均先在本地强制脱敏（隐藏发件人、手机号与邮箱），不会泄露吹哨人隐私。
+</div>
+{% endif %}
+
+<section class="panel hotspot-panel">
+  <div class="section-head">
+    <h2>当下社会热点与舆论背景（供大模型综合研判曝光时机）</h2>
+    <div class="hotspot-actions">
+      <label class="checkbox-label hint-inline">
+        <input type="checkbox" id="ai-exposure-force">
+        <span>含已有方案全部重评</span>
+      </label>
+      <button type="button" id="ai-exposure-batch-btn" class="btn-primary"
+              data-csrf-token="{{ csrf_token }}"
+              data-scope="{{ scope }}"
+              data-profile="{{ profile_filter }}"
+              {% if not ai_status.available or not plans %}data-disabled-reason="{{ ai_status.message or '当前列表没有高价值邮件' }}"{% endif %}>
+        AI 批量生成综合方案（待评估 {{ ai_pending_count }}）
+      </button>
+    </div>
+  </div>
+  <textarea id="exposure-hotspot-input" rows="2" maxlength="1000"
+            placeholder="选填：输入当前社会热点、舆论风向或近期政治/民生节点（例如：本周立法院审预算、近期电价/绿能讨论热度高、地方选战升温、民生通胀焦虑大…）。留空也可由大模型结合当前日期与题材属性自动评估。">{{ saved_hotspot_context }}</textarea>
+  <p class="hint">填写后点击下方单篇或上方批量 AI 按钮时会自动记忆，方便同一天内多篇爆料统一参照当下舆论态势。</p>
+</section>
+
+<div class="tabs" role="tablist">
+  <a class="tab {% if scope == 'RECOMMENDED' %}active{% endif %}" href="/exposure?scope=RECOMMENDED&amp;profile={{ profile_filter }}">
+    推荐曝光（未公开 / 含新证） <span class="tab-count">{{ scope_counts.get('RECOMMENDED', 0) }}</span>
+  </a>
+  <a class="tab {% if scope == 'APPROVED' %}active{% endif %}" href="/exposure?scope=APPROVED&amp;profile={{ profile_filter }}">
+    全部复核通过 <span class="tab-count">{{ scope_counts.get('APPROVED', 0) }}</span>
+  </a>
+  <a class="tab {% if scope == 'HIGH_VALUE' %}active{% endif %}" href="/exposure?scope=HIGH_VALUE&amp;profile={{ profile_filter }}">
+    全部 S/A/B 高价值 <span class="tab-count">{{ scope_counts.get('HIGH_VALUE', 0) }}</span>
+  </a>
+</div>
+
+<div class="filter-bar">
+  <form method="get" action="/exposure">
+    <input type="hidden" name="scope" value="{{ scope }}">
+    <label>按题材类型筛选
+      <select name="profile">
+        <option value="ALL">全部题材</option>
+        {% for sp in strategy_profiles %}
+        <option value="{{ sp.id }}" {% if profile_filter == sp.id %}selected{% endif %}>{{ sp.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">筛选</button>
+    <a class="btn-secondary" href="/exposure?scope={{ scope }}">重置</a>
+  </form>
+</div>
+
+<div class="disclosure-list" data-csrf-token="{{ csrf_token }}">
+{% for p in plans %}
+  {% set ai = p.ai_plan %}
+  <article class="disclosure-card exposure-card" data-exposure-card="{{ p.email_id }}">
+    <div class="lead-card-top">
+      <div class="lead-badges">
+        <span class="badge priority-{{ p.priority|lower }}">{{ p.priority }} 级</span>
+        <span class="score-num">{{ "%.0f"|format(p.final_score) }} 分</span>
+        <span class="badge track-{{ p.primary_track|lower }}">{{ p.primary_track_label }}</span>
+        <span class="badge pub-{{ p.public_status|lower }}">{{ p.public_status_label }}</span>
+        <span class="cat">{{ p.profile_name }}</span>
+        {% for c in p.categories[:4] %}
+        <span class="pat">{{ c }}</span>
+        {% endfor %}
+      </div>
+      <div class="lead-badges">
+        <a class="btn-secondary btn-sm" href="/emails/{{ p.email_id }}/reader">阅读原文</a>
+        <a class="btn-secondary btn-sm" href="/exposure/export?email_id={{ p.email_id }}">导出单篇 .md</a>
+      </div>
+    </div>
+
+    <h3 class="lead-title"><a href="/emails/{{ p.email_id }}/reader">{{ p.subject[:120] or '(无标题)' }}</a></h3>
+    {% if p.anchor %}
+    <div class="exposure-anchor"><strong>核心传播锚点：</strong>{{ p.anchor }}</div>
+    {% endif %}
+    {% if p.summary %}
+    <p class="lead-summary">{{ p.summary }}</p>
+    {% endif %}
+
+    <div class="ai-disclosure-box ai-exposure-panel" data-ai-exposure-box {% if not ai %}hidden{% endif %}>
+      <div class="ai-disclosure-head">
+        <strong>AI 综合曝光研判（热点 · 舆论 · 时机）</strong>
+        <span class="badge timing-{{ (ai.timing_verdict|lower) if ai and ai.timing_verdict else 'immediate' }}" data-ai-timing-badge>{{ ai.timing_label if ai else '' }}</span>
+        <span class="hint-inline" data-ai-exposure-model>{% if p.ai_model %}模型：{{ p.ai_model }}{% endif %}{% if p.ai_at %} · {{ p.ai_at[:19].replace('T', ' ') }}{% endif %}</span>
+      </div>
+      <div class="ai-exposure-body" data-ai-exposure-content>
+        {% if ai %}
+          {% if ai.timing_window %}<p><strong>建议发布窗口：</strong>{{ ai.timing_window }}</p>{% endif %}
+          {% if ai.opinion_assessment %}<p><strong>当下社会热点与舆论动向研判：</strong>{{ ai.opinion_assessment }}</p>{% endif %}
+          {% if ai.hotspot_hook %}<p><strong>热点借势切角：</strong>{{ ai.hotspot_hook }}</p>{% endif %}
+          {% if ai.headlines %}<p><strong>备选标题切角：</strong>{{ ai.headlines|join(' ／ ') }}</p>{% endif %}
+          {% if ai.sensitive_audiences %}<p><strong>高敏感人群：</strong>{{ ai.sensitive_audiences|join('；') }}</p>{% endif %}
+          {% if ai.channels %}<p><strong>推荐曝光途径：</strong>{{ ai.channels|join('；') }}</p>{% endif %}
+          {% if ai.formats %}<p><strong>推荐曝光形式：</strong>{{ ai.formats|join('；') }}</p>{% endif %}
+          {% if ai.action_plan %}<p><strong>三步执行节奏：</strong>{{ ai.action_plan }}</p>{% endif %}
+          {% if ai.risk_mitigation %}<p class="exposure-risk"><strong>舆论反噬与合规对冲：</strong>{{ ai.risk_mitigation }}</p>{% endif %}
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="exposure-grid">
+      <div class="exposure-block">
+        <h4>一、高敏感人群（规则基准）</h4>
+        <ul class="precheck-list">
+          {% for aud in p.sensitive_audiences %}
+          <li><strong>{{ aud.group }}</strong><br><span class="hint-inline">{{ aud.pain_point }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div class="exposure-block">
+        <h4>二、最合适曝光渠道</h4>
+        <ul class="precheck-list">
+          <li><strong>首发渠道：</strong>{{ p.primary_channels|join('、') }}</li>
+          <li><strong>扩散放大：</strong>{{ p.amplify_channels|join('、') }}</li>
+          <li><strong>制度/权威承接：</strong>{{ p.institutional_channels|join('、') }}</li>
+          {% if p.named_channels %}
+          <li><strong>具名渠道参考：</strong>{{ p.named_channels|join('、') }}</li>
+          {% endif %}
+          {% if p.release_route %}
+          <li><strong>系统建议路线：</strong>{{ p.release_route }}</li>
+          {% endif %}
+        </ul>
+      </div>
+
+      <div class="exposure-block">
+        <h4>三、最合适曝光形式</h4>
+        <div class="exposure-primary-fmt">{{ p.primary_format }}</div>
+        <ul class="precheck-list">
+          {% for sf in p.secondary_formats %}
+          <li>{{ sf }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div class="exposure-block">
+        <h4>四、三阶段推进节奏</h4>
+        <ul class="precheck-list">
+          {% for step in p.cadence %}
+          <li>{{ step }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+    {% if p.angle_hints or p.risk_notes %}
+    <div class="exposure-notes-row">
+      {% if p.angle_hints %}
+      <div class="hint"><strong>传播切角：</strong>{{ p.angle_hints|join('；') }}</div>
+      {% endif %}
+      {% if p.risk_notes %}
+      <div class="hint exposure-risk"><strong>风险提醒：</strong>{{ p.risk_notes|join('；') }}</div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="disclosure-actions">
+      <button type="button" class="btn-primary btn-sm ai-exposure-btn"
+              data-email-id="{{ p.email_id }}"
+              {% if not ai_status.available %}data-disabled-reason="{{ ai_status.message }}"{% endif %}>
+        {% if ai %}重新用 AI 综合评估{% else %}调用 AI 综合评估（时机·热点·渠道）{% endif %}
+      </button>
+      <button type="button" class="btn-secondary btn-sm copy-exposure-btn"
+              data-exposure-text="[{{ p.priority }}级] {{ p.subject }}｜题材：{{ p.profile_name }}｜{% if ai and ai.timing_label %}AI时机：{{ ai.timing_label }}（{{ ai.timing_window }}）｜{% endif %}高敏感人群：{% for a in p.sensitive_audiences %}{{ a.group }}；{% endfor %}｜首发渠道：{{ p.primary_channels|join('、') }}｜曝光形式：{{ p.primary_format }}">
+        复制方案摘要
+      </button>
+    </div>
+  </article>
+{% else %}
+  <section class="panel">
+    <div class="empty-state">
+      <strong>当前筛选下还没有高价值邮件可生成曝光方案</strong>
+      你可以切换到「全部 S/A/B 高价值」标签，或先完成 <a href="/leads">第 3 步人工复核</a> 与 <a href="/disclosure">第 4 步公开性审查</a>。
+    </div>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

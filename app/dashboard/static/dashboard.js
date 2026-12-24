@@ -586,6 +586,152 @@
     });
   });
 
+  // ---------- Exposure plans: copy & AI tailoring ----------
+  document.querySelectorAll('.copy-exposure-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      const txt = btn.dataset.exposureText || '';
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('曝光方案摘要已复制', 'ok');
+      } catch (err) {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(ok ? '曝光方案摘要已复制' : '复制失败，请手动复制', ok ? 'ok' : 'error');
+      }
+    });
+  });
+
+  const exposureList = document.querySelector('.disclosure-list[data-csrf-token]');
+  const exposureCsrf = exposureList ? (exposureList.dataset.csrfToken || '') : '';
+  const hotspotInput = document.getElementById('exposure-hotspot-input');
+
+  function renderAiExposureDom(container, data) {
+    if (!container) return;
+    container.replaceChildren();
+    const rows = [
+      ['建议发布窗口：', data.timing_window],
+      ['当下社会热点与舆论动向研判：', data.opinion_assessment],
+      ['热点借势切角：', data.hotspot_hook],
+      ['备选标题切角：', Array.isArray(data.headlines) ? data.headlines.join(' ／ ') : ''],
+      ['高敏感人群：', Array.isArray(data.sensitive_audiences) ? data.sensitive_audiences.join('；') : ''],
+      ['推荐曝光途径：', Array.isArray(data.channels) ? data.channels.join('；') : ''],
+      ['推荐曝光形式：', Array.isArray(data.formats) ? data.formats.join('；') : ''],
+      ['三步执行节奏：', data.action_plan],
+      ['舆论反噬与合规对冲：', data.risk_mitigation, 'exposure-risk'],
+    ];
+    rows.forEach(function (entry) {
+      const label = entry[0];
+      const val = entry[1];
+      const cls = entry[2] || '';
+      if (!val) return;
+      const p = document.createElement('p');
+      if (cls) p.className = cls;
+      const strong = document.createElement('strong');
+      strong.textContent = label;
+      p.appendChild(strong);
+      p.appendChild(document.createTextNode(String(val)));
+      container.appendChild(p);
+    });
+  }
+
+  document.querySelectorAll('.ai-exposure-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      if (btn.dataset.disabledReason) {
+        showToast(btn.dataset.disabledReason, 'error');
+        return;
+      }
+      const emailId = btn.dataset.emailId;
+      const card = btn.closest('[data-exposure-card]');
+      const box = card ? card.querySelector('[data-ai-exposure-box]') : null;
+      const badgeEl = card ? card.querySelector('[data-ai-timing-badge]') : null;
+      const modelEl = card ? card.querySelector('[data-ai-exposure-model]') : null;
+      const contentEl = card ? card.querySelector('[data-ai-exposure-content]') : null;
+      if (!emailId) return;
+      const fd = new FormData();
+      fd.append('csrf_token', exposureCsrf);
+      fd.append('hotspot_context', hotspotInput ? hotspotInput.value : '');
+      btn.disabled = true;
+      btn.textContent = 'AI 结合热点评估中…';
+      try {
+        const res = await fetch('/emails/' + encodeURIComponent(emailId) + '/exposure/ai', {
+          method: 'POST',
+          body: fd,
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || 'AI 生成曝光方案失败', 'error');
+          btn.textContent = '调用 AI 综合评估（时机·热点·渠道）';
+          return;
+        }
+        if (box) box.hidden = false;
+        if (badgeEl) {
+          badgeEl.textContent = data.timing_label || data.timing_verdict || '';
+          badgeEl.className = 'badge timing-' + String(data.timing_verdict || 'immediate').toLowerCase();
+        }
+        if (modelEl) {
+          const ts = String(data.ai_at || '').slice(0, 19).replace('T', ' ');
+          modelEl.textContent = '模型：' + (data.model || '') + (ts ? ' · ' + ts : '');
+        }
+        renderAiExposureDom(contentEl, data);
+        btn.textContent = '重新用 AI 综合评估';
+        showToast('AI 综合曝光方案已生成并保存', 'ok');
+      } catch (err) {
+        showToast('网络异常，生成失败', 'error');
+        btn.textContent = '调用 AI 综合评估（时机·热点·渠道）';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  const aiExposureBatchBtn = document.getElementById('ai-exposure-batch-btn');
+  if (aiExposureBatchBtn) {
+    aiExposureBatchBtn.addEventListener('click', async function () {
+      if (aiExposureBatchBtn.dataset.disabledReason) {
+        showToast(aiExposureBatchBtn.dataset.disabledReason, 'error');
+        return;
+      }
+      const forceBox = document.getElementById('ai-exposure-force');
+      const fd = new FormData();
+      fd.append('csrf_token', aiExposureBatchBtn.dataset.csrfToken || exposureCsrf);
+      fd.append('scope', aiExposureBatchBtn.dataset.scope || 'RECOMMENDED');
+      fd.append('profile', aiExposureBatchBtn.dataset.profile || 'ALL');
+      fd.append('hotspot_context', hotspotInput ? hotspotInput.value : '');
+      fd.append('force', forceBox && forceBox.checked ? '1' : '');
+      fd.append('limit', '10');
+      const oldText = aiExposureBatchBtn.textContent;
+      aiExposureBatchBtn.disabled = true;
+      aiExposureBatchBtn.textContent = 'AI 批量评估中…';
+      try {
+        const res = await fetch('/exposure/ai-batch', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '批量 AI 评估失败', 'error');
+          return;
+        }
+        if ((data.generated || 0) > 0) {
+          showToast('已完成 ' + data.generated + ' 篇 AI 曝光方案评估，正在刷新…', 'ok');
+          setTimeout(function () { window.location.reload(); }, 600);
+        } else {
+          const msg = (data.errors && data.errors[0] && data.errors[0].error) || '当前列表均已评估，如需重评请勾选「含已有方案全部重评」';
+          showToast(msg, 'error');
+        }
+      } catch (err) {
+        showToast('网络异常，批量评估失败', 'error');
+      } finally {
+        aiExposureBatchBtn.disabled = false;
+        aiExposureBatchBtn.textContent = oldText;
+      }
+    });
+  }
+
   // ---------- Step 5: Export selection checkboxes ----------
   const selectAll = document.getElementById('export-select-all');
   const exportBoxes = Array.from(document.querySelectorAll('.export-item-checkbox'));

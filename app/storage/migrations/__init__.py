@@ -13,7 +13,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 PIPELINE_VERSION = "4.1.1"
 
 
@@ -373,6 +373,13 @@ def migration_007_v520_feedback_and_ai_disclosure(conn: sqlite3.Connection) -> N
                       "ON feedback_samples(reason_tag)")
 
 
+def migration_008_v530_ai_exposure(conn: sqlite3.Connection) -> None:
+    """V5.3: dashboard_reviews 增加 AI 曝光方案持久化字段。"""
+    _add_column(conn, "dashboard_reviews", "ai_exposure_json", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "ai_exposure_model", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "ai_exposure_at", "TEXT")
+
+
 @dataclass
 class Migration:
     version: int
@@ -388,6 +395,7 @@ MIGRATIONS: List[Migration] = [
     Migration(5, "V5.0 workbench import/job/reader tables", migration_005_v500_workbench),
     Migration(6, "V5.1 public disclosure review columns on dashboard_reviews", migration_006_v510_disclosure),
     Migration(7, "V5.2 AI disclosure review columns and feedback_samples table", migration_007_v520_feedback_and_ai_disclosure),
+    Migration(8, "V5.3 AI exposure plan persistence columns on dashboard_reviews", migration_008_v530_ai_exposure),
 ]
 
 

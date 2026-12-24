@@ -1754,3 +1754,97 @@ dd {
   width: 100%;
 }
 
+/* ---------- V5.3 Exposure Plan Design ---------- */
+.exposure-anchor {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  background: var(--surface-tint);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.exposure-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.exposure-block {
+  padding: 12px 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.exposure-block h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+}
+
+.exposure-primary-fmt {
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--accent);
+  font-size: 13.5px;
+}
+
+.exposure-notes-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+
+.exposure-risk {
+  color: #9f1239;
+}
+
+@media (max-width: 780px) {
+  .exposure-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hotspot-panel {
+  margin-bottom: 16px;
+}
+
+.hotspot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-exposure-body p {
+  margin: 6px 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.badge.timing-immediate {
+  background: #fee2e2;
+  color: #9f1239;
+  border-color: #fecdd3;
+}
+
+.badge.timing-ride_hotspot {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.badge.timing-wait_window {
+  background: #e0e7ff;
+  color: #3730a3;
+  border-color: #c7d2fe;
+}
+
+
+

@@ -13,6 +13,14 @@ from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
 from ...workbench.disclosure_ai import AIDisclosureError, run_ai_disclosure_check
+from ...workbench.exposure_planner import (
+    generate_ai_exposure_plan,
+    get_saved_hotspot_context,
+    list_exposure_plans,
+    render_exposure_markdown,
+    save_ai_exposure_plan,
+    save_hotspot_context,
+)
 from ...workbench.review_export import (
     NoReviewedEmailsError,
     create_review_export_zip,
@@ -326,4 +334,103 @@ def feedback_export(request: Request,
         media_type="application/x-ndjson; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="feedback_samples.jsonl"'},
     )
+
+
+@router.get("/exposure/export")
+def exposure_export(request: Request,
+                    scope: str = Query("RECOMMENDED"),
+                    profile: str = Query("ALL"),
+                    email_id: str = Query("")):
+    with connect_dashboard(request.app.state.db_path) as conn:
+        plans, _ = list_exposure_plans(
+            conn, scope=scope, profile_filter=profile, email_id=(email_id or "").strip())
+    md = render_exposure_markdown(plans)
+    fname = f"exposure_plan_{email_id[:12]}.md" if email_id else "exposure_plans.md"
+    return Response(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+def _run_single_ai_exposure(db_path, email_id: str, hotspot_context: str = "") -> dict:
+    with connect_dashboard(db_path) as conn:
+        plans, _ = list_exposure_plans(conn, scope="HIGH_VALUE", email_id=email_id)
+        if not plans:
+            raise HTTPException(status_code=404, detail="not found")
+        row = conn.execute("SELECT body_text FROM emails WHERE email_id=?", (email_id,)).fetchone()
+        dr = conn.execute("SELECT editor_note FROM dashboard_reviews WHERE email_id=?", (email_id,)).fetchone()
+        saved_hotspot = get_saved_hotspot_context(conn)
+        body_text = str(row["body_text"] or "") if row else ""
+        editor_note = str(dr["editor_note"] or "") if dr else ""
+
+    effective_hotspot = (hotspot_context or "").strip() or saved_hotspot
+    ai_plan = generate_ai_exposure_plan(
+        db_path=db_path,
+        plan=plans[0],
+        body_text=body_text,
+        editor_note=editor_note,
+        hotspot_context=effective_hotspot,
+    )
+    with connect_dashboard(db_path) as conn:
+        ai_at = save_ai_exposure_plan(conn, email_id, ai_plan, model=str(ai_plan.get("model") or ""))
+        conn.commit()
+    return {"email_id": email_id, "ai_at": ai_at, **ai_plan}
+
+
+@router.post("/emails/{email_id}/exposure/ai")
+def exposure_ai_generate(request: Request, email_id: str,
+                         hotspot_context: str = Form(""),
+                         csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    db_path = request.app.state.db_path
+    if hotspot_context is not None:
+        with connect_dashboard(db_path) as conn:
+            save_hotspot_context(conn, hotspot_context)
+            conn.commit()
+    try:
+        return _run_single_ai_exposure(db_path, email_id, hotspot_context=hotspot_context)
+    except AIDisclosureError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/exposure/ai-batch")
+def exposure_ai_batch(request: Request,
+                      scope: str = Form("RECOMMENDED"),
+                      profile: str = Form("ALL"),
+                      hotspot_context: str = Form(""),
+                      force: str = Form(""),
+                      limit: int = Form(10),
+                      csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    safe_limit = max(1, min(int(limit or 10), 20))
+    db_path = request.app.state.db_path
+    with connect_dashboard(db_path) as conn:
+        if hotspot_context is not None:
+            save_hotspot_context(conn, hotspot_context)
+            conn.commit()
+        plans, _ = list_exposure_plans(conn, scope=scope, profile_filter=profile)
+    force_all = str(force or "").strip().lower() in ("1", "true", "yes", "on")
+    targets = [p.email_id for p in plans if force_all or not p.ai_plan][:safe_limit]
+    if not targets:
+        return {"generated": 0, "failed": 0, "results": [], "errors": []}
+    results = []
+    errors = []
+    for eid in targets:
+        try:
+            results.append(_run_single_ai_exposure(db_path, eid, hotspot_context=hotspot_context))
+        except AIDisclosureError as exc:
+            errors.append({"email_id": eid, "error": str(exc)})
+            if "API Key" in str(exc) or "安全策略" in str(exc) or "尚未配置" in str(exc):
+                break
+    return {
+        "generated": len(results),
+        "failed": len(errors),
+        "results": results,
+        "errors": errors,
+    }
+
+
 

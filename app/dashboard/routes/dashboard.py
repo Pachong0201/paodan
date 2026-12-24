@@ -30,6 +30,11 @@ from ..view_models import (
     TRACK_LABELS,
 )
 from ...workbench.disclosure_ai import resolve_ai_disclosure_endpoint
+from ...workbench.exposure_planner import (
+    get_saved_hotspot_context,
+    list_exposure_plans,
+    list_strategy_profiles,
+)
 from ...workbench.job_repository import WorkbenchRepository
 from ...workbench.llm_profiles import load_llm_profiles, profile_status
 from ...workbench.review_export import count_exportable_emails
@@ -313,6 +318,43 @@ def feedback_page(request: Request,
             "reason_tag_filter": rt,
             "feedback_types": FEEDBACK_TYPE_LABELS,
             "feedback_reasons": FEEDBACK_REASON_LABELS,
+            "workflow_counts": wf,
+            "csrf_token": request.app.state.csrf_token,
+        })
+
+
+@router.get("/exposure", response_class=HTMLResponse)
+def exposure_page(request: Request,
+                  scope: str = Query("RECOMMENDED"),
+                  profile: str = Query("ALL"),
+                  email_id: str = Query("")):
+    scope_norm = str(scope or "RECOMMENDED").strip().upper()
+    if scope_norm not in ("RECOMMENDED", "APPROVED", "HIGH_VALUE"):
+        scope_norm = "RECOMMENDED"
+    profile_norm = str(profile or "ALL").strip() or "ALL"
+    db_path = request.app.state.db_path
+    with connect_dashboard(db_path) as conn:
+        plans, scope_counts = list_exposure_plans(
+            conn, scope=scope_norm, profile_filter=profile_norm, email_id=(email_id or "").strip())
+        saved_hotspot = get_saved_hotspot_context(conn)
+        wf = get_workflow_counts(conn)
+    ai_cfg = resolve_ai_disclosure_endpoint(db_path=db_path)
+    ai_pending_count = sum(1 for p in plans if not p.ai_plan)
+    return request.app.state.templates.TemplateResponse(
+        request, "exposure_plans.html", {
+            "request": request,
+            "plans": plans,
+            "scope": scope_norm,
+            "scope_counts": scope_counts,
+            "profile_filter": profile_norm,
+            "strategy_profiles": list_strategy_profiles(),
+            "saved_hotspot_context": saved_hotspot,
+            "ai_pending_count": ai_pending_count,
+            "ai_status": {
+                "available": bool(ai_cfg.get("available")),
+                "model": str(ai_cfg.get("model") or ""),
+                "message": str(ai_cfg.get("message") or ""),
+            },
             "workflow_counts": wf,
             "csrf_token": request.app.state.csrf_token,
         })

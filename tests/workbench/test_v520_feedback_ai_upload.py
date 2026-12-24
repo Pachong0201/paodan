@@ -47,7 +47,7 @@ def test_migration_007_schema(tmp_path):
     db_path = tmp_path / "mig.db"
     with Database(db_path) as db:
         ver = db.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-        assert ver == SCHEMA_VERSION == 7
+        assert ver == SCHEMA_VERSION and ver >= 7
         cols = {r[1] for r in db.conn.execute("PRAGMA table_info(dashboard_reviews)").fetchall()}
         assert {"ai_disclosure_status", "ai_disclosure_note", "ai_disclosure_model", "ai_disclosure_at"} <= cols
         tbl = db.conn.execute(

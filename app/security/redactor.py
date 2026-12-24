@@ -71,7 +71,7 @@ PATTERNS: List[Tuple[str, Pattern[str], str]] = [
      "[REDACTED_SECRET]"),
     ("LINE_ID", re.compile(r"(?i)\bline(?:[\s_-]*id)?[\s:：-]*[A-Za-z0-9._-]{4,}\b"),
      "[REDACTED_LINE_ID]"),
-    ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
+    ("EMAIL", re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![A-Za-z0-9])"),
      "[REDACTED_EMAIL]"),
     ("TAIWAN_ID", re.compile(r"(?<![A-Za-z0-9])[A-Za-z][12]\d{8}(?![A-Za-z0-9])"), "[REDACTED_TW_ID]"),
     ("BANK_ACCOUNT", re.compile(r"(?<![A-Za-z0-9])\d{10,20}(?![A-Za-z0-9])"), "[REDACTED_ACCOUNT]"),
