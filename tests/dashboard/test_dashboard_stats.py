@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import date
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from app.dashboard.config import load_dashboard_config
 from app.dashboard.server import create_app
 from fastapi.testclient import TestClient
 
@@ -24,7 +26,8 @@ def _insert_review(db, email_id, status):
 
 
 def _make_db(path):
-    today = date.today().isoformat()
+    tz_name = load_dashboard_config().timezone
+    today = datetime.now(ZoneInfo(tz_name)).date().isoformat()
     db = create_schema(path)
     rows = [
         ("e_s", "S", 90, "POLITICAL", 0),
