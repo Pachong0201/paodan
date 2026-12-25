@@ -9,7 +9,14 @@
   </div>
   <div class="page-actions">
     <a class="btn-secondary" href="/jobs">← 返回评分中心</a>
+    {% if job.status not in ('PENDING', 'RUNNING', 'CANCEL_REQUESTED') and (job.failed_count > 0 or job.status in ('FAILED', 'CANCELLED', 'INTERRUPTED')) %}
+    <form method="post" action="/jobs/{{ job.job_id }}/retry-failed" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn-secondary">仅重试失败 / 中断项</button>
+    </form>
+    {% endif %}
     {% if job.status == 'COMPLETED' %}
+    <a class="btn-secondary" href="/cases">查看事件档案与升格</a>
     <a class="btn-primary btn-lg" href="/leads">前往第 3 步：人工复核高价值邮件 →</a>
     {% endif %}
   </div>

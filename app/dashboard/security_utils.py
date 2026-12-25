@@ -53,7 +53,13 @@ def _is_allowed_origin(request: Request, origin: str) -> bool:
         hostname = (urlparse(origin).hostname or "").lower()
     except Exception:
         return False
-    return _is_trusted_local_origin(hostname)
+    if _is_trusted_local_origin(hostname):
+        return True
+    from ..workbench.collab import is_team_mode
+    if is_team_mode():
+        req_host = _request_host_only(request)
+        return bool(req_host) and hostname == req_host
+    return False
 
 
 def _log_invalid_origin(origin: str, host: str) -> None:

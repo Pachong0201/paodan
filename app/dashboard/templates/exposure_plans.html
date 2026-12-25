@@ -27,6 +27,11 @@
   <div class="section-head">
     <h2>当下社会热点与舆论背景（供大模型综合研判曝光时机）</h2>
     <div class="hotspot-actions">
+      <button type="button" id="exposure-sync-hotspots-btn" class="btn-secondary"
+              data-csrf-token="{{ csrf_token }}"
+              {% if not news_bridge_status.available %}data-disabled-reason="{{ news_bridge_status.message }}"{% endif %}>
+        从新闻库同步近 72h 热点
+      </button>
       <label class="checkbox-label hint-inline">
         <input type="checkbox" id="ai-exposure-force">
         <span>含已有方案全部重评</span>

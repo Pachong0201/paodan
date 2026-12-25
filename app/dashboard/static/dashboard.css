@@ -1846,5 +1846,173 @@ dd {
   border-color: #c7d2fe;
 }
 
+.news-hits-box {
+  margin: 10px 0;
+  padding: 12px 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid #1d4ed8;
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- V5.4 Reader Raw Attachment Preview ---------- */
+.att-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.att-image-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.att-image-card {
+  margin: 0;
+  padding: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.att-image-card img {
+  width: 100%;
+  height: 170px;
+  object-fit: contain;
+  background: #f4f2ec;
+  border-radius: 4px;
+  cursor: zoom-in;
+  display: block;
+}
+
+.att-image-card figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.att-caption-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
+.att-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(24, 24, 27, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.att-lightbox[hidden] {
+  display: none;
+}
+
+.att-lightbox-inner {
+  max-width: 92vw;
+  max-height: 92vh;
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+}
+
+.att-lightbox-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.att-lightbox-inner img {
+  max-width: 86vw;
+  max-height: 80vh;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+}
+
+/* ---------- V6.0: Editor Identity, Claim Locks, Event Cases & Audit Trail ---------- */
+input[type="number"] {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  outline: none;
+}
+
+.editor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  margin-left: 4px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.editor-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.claim-badge {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.claim-badge[hidden] {
+  display: none;
+}
+
+.is-escalated-case {
+  border-left: 4px solid var(--accent);
+}
+
+.audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audit-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+
+
 
 

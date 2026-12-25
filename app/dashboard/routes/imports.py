@@ -27,7 +27,7 @@ from ...workbench.import_service import (
 from ...workbench.job_repository import WorkbenchRepository
 from ...workbench.llm_profiles import get_profile, load_llm_profiles, profile_status
 from ...workbench.models import JobRuntimeConfig
-from ...workbench.runtime_settings import get_selected_profile_id
+from ...workbench.runtime_settings import get_funnel_settings, get_selected_profile_id
 from ..db import connect_dashboard
 from ..queries import get_workflow_counts
 from ..security_utils import verify_csrf
@@ -180,6 +180,7 @@ async def import_upload(
                 repo = WorkbenchRepository(conn)
                 active_job = repo.get_active_job()
                 chosen_id = (profile_id or "").strip() or get_selected_profile_id(conn)
+                funnel = get_funnel_settings(conn)
             if active_job is not None:
                 auto_start_notice = "当前已有正在运行的评分任务，本批次已保存为待评分，请在「2 一站式评分」中启动。"
             else:
@@ -197,6 +198,8 @@ async def import_upload(
                             llm_base_url=profile.resolved_base_url(),
                             release_advisor_enabled=True,
                             named_advisor_enabled=True,
+                            llm_concurrency=int(funnel.get("llm_concurrency") or 3),
+                            ocr_enabled=False,
                         )
                         job_id = request.app.state.job_runner.start_job(result.import_id, runtime)
                         return RedirectResponse(f"/jobs/{job_id}", status_code=303)

@@ -114,6 +114,8 @@ class ReviewState:
     ai_disclosure_note: str = ""
     ai_disclosure_model: str = ""
     ai_disclosure_at: str = ""
+    claimed_by: str = ""
+    claimed_at: str = ""
 
     @property
     def status_label(self) -> str:
@@ -146,6 +148,8 @@ class EmailListItem:
     public_status_label: str = "待查公开性"
     public_evidence_note: str = ""
     editor_note: str = ""
+    claimed_by: str = ""
+    claimed_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

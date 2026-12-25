@@ -12,7 +12,11 @@
   </div>
 </div>
 
-{% if saved %}
+{% if saved == 'news_bridge' %}
+<div class="notice ok">已保存 RackNerd 新闻库对接设置。</div>
+{% elif saved == 'funnel' %}
+<div class="notice ok">已保存三级算力漏斗与自进化反馈闭环设置。</div>
+{% elif saved %}
 <div class="notice ok">已保存，并已切换到「自定义 API」。</div>
 {% endif %}
 {% if error %}
@@ -36,18 +40,18 @@
 </section>
 
 <section class="panel">
-  <h2>自定义 LLM API</h2>
+  <h2>自定义 LLM API（Tier 1 批量初筛模型）</h2>
   <p class="hint">
     支持填写 OpenAI-compatible API 或内网本地模型接口。外部 API 会自动经过隐私网关脱敏，不会直接发送爆料人邮箱和原始全文。
   </p>
-  <form method="post" action="/settings/llm">
+  <form method="post" action="/settings/llm" id="custom-llm-form">
     <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
     <div class="two-col">
       <label>API Base URL
         <input type="text" name="base_url" value="{{ custom_base_url }}" placeholder="OpenAI-compatible API 地址或本机接口">
       </label>
-      <label>Model
-        <input type="text" name="model" value="{{ custom_model }}" placeholder="gpt-4o-mini / local-model">
+      <label>Model（Tier 1 批量筛选推荐轻量高速模型）
+        <input type="text" name="model" value="{{ custom_model }}" placeholder="gpt-4o-mini / deepseek-chat / qwen-plus">
       </label>
       <label>API Key
         <input type="password" name="api_key" value="" placeholder="{% if custom_api_key_configured %}已配置，留空保持不变{% else %}本地模型可留空{% endif %}" autocomplete="new-password">
@@ -59,13 +63,79 @@
     </div>
     <div class="form-actions">
       <button type="submit" class="btn-primary">保存并启用自定义 API</button>
-      <span class="hint-inline">
+      <button type="button" id="llm-test-btn" class="btn-secondary">一键测试 LLM 连接</button>
+      <span class="hint-inline" id="llm-test-msg">
         当前状态：
         {% if custom_status.available %}
           <span class="badge track-governance">可用</span>
         {% else %}
           <span class="badge priority-s">不可用</span>
           {{ custom_status.message }}
+        {% endif %}
+      </span>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>三级算力漏斗与自进化闭环（V6.0）</h2>
+  <p class="hint">
+    <strong>Layer 1 保持不变</strong>：继续使用 ZIP 压缩包导入，且默认不启用 OCR（人工复核时直接原图/原 PDF 预览）。
+    <strong>Layer 2 &amp; Layer 4</strong>：批量评分使用并发工作池（Tier 1），高价值邮件的「公开性复核」与「曝光方案设计」可单独指定更强旗舰模型（Tier 2），并自动将本报社「误判样本库」的脱敏错题注入评分提示词。
+  </p>
+  <form method="post" action="/settings/funnel">
+    <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
+    <div class="two-col">
+      <label>Tier 2 深度研判模型（可选，用于公开性核验与曝光方案）
+        <input type="text" name="deep_model" value="{{ funnel.deep_model if funnel else '' }}" placeholder="留空则沿用上方 Tier 1 模型，例如 gpt-4o / claude-sonnet-4">
+      </label>
+      <label>Tier 1 并发评分线程数（1–8，建议 3）
+        <input type="number" name="llm_concurrency" min="1" max="8" value="{{ funnel.llm_concurrency if funnel else 3 }}">
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" name="feedback_fewshot_enabled" value="1" {% if not funnel or funnel.feedback_fewshot_enabled %}checked{% endif %}>
+        <span>启用「误判样本库」动态 Few-shot 注入（让 LLM 越筛越贴合报社口径）</span>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn-primary">保存漏斗与自进化设置</button>
+      <a class="btn-secondary" href="/feedback">前往误判样本库运行回测沙盒 →</a>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>RackNerd 新闻库对接（只读桥接）</h2>
+  <p class="hint">
+    接入你在 RackNerd VPS 上运行的只读新闻桥接服务（<code>services/news_bridge/news_bridge.py</code>）后，第 4 步「公开性审查」可实时比对历史报道，「曝光方案」可一键拉取近 72 小时真实热点。所有检索均仅发送脱敏关键词，绝不发送爆料原文。
+  </p>
+  <form method="post" action="/settings/news-bridge" id="news-bridge-form">
+    <input type="hidden" name="csrf_token" value="{{ request.app.state.csrf_token }}">
+    <div class="two-col">
+      <label>新闻库桥接地址
+        <input type="text" name="base_url" id="news-bridge-url" value="{{ news_bridge_base_url }}" placeholder="例如 news.your-domain.com 或 VPS-IP:8788">
+      </label>
+      <label>访问密钥（Bearer Token）
+        <input type="password" name="token" id="news-bridge-token" value="" placeholder="{% if news_bridge_token_configured %}已配置，留空保持不变{% else %}填写 VPS 上设置的 NEWS_BRIDGE_TOKEN{% endif %}" autocomplete="new-password">
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" name="enabled" value="1" {% if news_bridge_enabled %}checked{% endif %}>
+        <span>启用 RackNerd 实时新闻库核验与热点同步</span>
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" name="clear_token" value="1">
+        <span>清除已保存的访问密钥</span>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn-primary">保存新闻库设置</button>
+      <button type="button" id="news-bridge-test-btn" class="btn-secondary">测试连接</button>
+      <span class="hint-inline" id="news-bridge-test-msg">
+        当前状态：
+        {% if news_bridge_status.available %}
+          <span class="badge track-governance">已启用</span>
+        {% else %}
+          <span class="badge priority-b">未启用</span>
         {% endif %}
       </span>
     </div>

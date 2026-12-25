@@ -42,18 +42,50 @@
     </section>
 
     <section class="panel">
-      <h2>附件列表</h2>
+      <h2>附件列表与原文件预览</h2>
       {% if reader.attachments %}
+      {% set image_atts = reader.attachments | selectattr('has_raw') | selectattr('preview_kind', 'equalto', 'image') | list %}
+      {% if image_atts %}
+      <div class="att-image-gallery">
+        {% for img in image_atts %}
+        <figure class="att-image-card">
+          <a href="/emails/{{ reader.email_id }}/reader/attachments/{{ img.id }}/raw" class="att-lightbox-trigger" data-title="{{ img.filename }}" target="_blank" rel="noopener noreferrer">
+            <img src="/emails/{{ reader.email_id }}/reader/attachments/{{ img.id }}/raw" alt="{{ img.filename }}" loading="lazy">
+          </a>
+          <figcaption>
+            <span class="att-caption-name" title="{{ img.filename }}">{{ img.filename }}</span>
+            <a class="btn-secondary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ img.id }}/raw?download=1">下载原图</a>
+          </figcaption>
+        </figure>
+        {% endfor %}
+      </div>
+      {% endif %}
+
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>文件名</th><th>类型</th><th>解析状态</th><th>提取文本</th></tr></thead>
+          <thead><tr><th>文件名</th><th>类型</th><th>操作（原文件预览 / 下载）</th><th>提取文本</th></tr></thead>
           <tbody>
           {% for a in reader.attachments %}
             <tr>
               <td>{{ a.filename }}</td>
-              <td>{{ a.file_type }}</td>
-              <td>{{ a.extraction_status }}</td>
-              <td>{% if a.text_len %}<a class="btn-secondary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}">查看提取内容</a>{% else %}无提取文本{% endif %}</td>
+              <td>{{ a.file_type or '—' }}</td>
+              <td>
+                <div class="att-actions">
+                  {% if a.has_raw %}
+                    {% if a.preview_kind == 'image' %}
+                      <a class="btn-primary btn-sm att-lightbox-trigger" data-title="{{ a.filename }}" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}/raw" target="_blank" rel="noopener noreferrer">预览原图</a>
+                    {% elif a.preview_kind == 'pdf' %}
+                      <a class="btn-primary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}/raw" target="_blank" rel="noopener noreferrer">预览原 PDF</a>
+                    {% elif a.preview_kind == 'text' %}
+                      <a class="btn-primary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}/raw" target="_blank" rel="noopener noreferrer">预览原文件</a>
+                    {% endif %}
+                    <a class="btn-secondary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}/raw?download=1">下载原文件</a>
+                  {% else %}
+                    <span class="hint-inline">原文件不可用</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td>{% if a.text_len %}<a class="btn-secondary btn-sm" href="/emails/{{ reader.email_id }}/reader/attachments/{{ a.id }}">查看提取文本</a>{% else %}<span class="hint-inline">—</span>{% endif %}</td>
             </tr>
           {% endfor %}
           </tbody>
@@ -63,6 +95,19 @@
       <p class="hint">无附件</p>
       {% endif %}
     </section>
+
+    <div id="att-lightbox" class="att-lightbox" hidden role="dialog" aria-modal="true" aria-label="附件原图放大预览">
+      <div class="att-lightbox-inner">
+        <div class="att-lightbox-head">
+          <strong id="att-lightbox-title"></strong>
+          <div class="att-actions">
+            <a id="att-lightbox-open" class="btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">新标签打开</a>
+            <button type="button" id="att-lightbox-close" class="btn-secondary btn-sm">关闭（Esc）</button>
+          </div>
+        </div>
+        <img id="att-lightbox-img" src="" alt="">
+      </div>
+    </div>
   </div>
 
   <aside class="reader-side">
@@ -102,6 +147,23 @@
       </form>
     </section>
 
+    <section class="panel" data-email-card="{{ reader.email_id }}">
+      <h3>编辑协同与认领锁</h3>
+      {% set _me = get_request_editor(request) %}
+      <div class="lead-badges" style="margin-bottom: 8px;">
+        <span class="badge claim-badge" data-claim-badge {% if not review.claimed_by %}hidden{% endif %}>{% if review.claimed_by %}🔒 {{ review.claimed_by }} 审阅中{% endif %}</span>
+        {% if not review.claimed_by %}<span class="hint-inline" data-claim-empty>当前无人认领</span>{% endif %}
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn-secondary btn-sm claim-btn"
+                data-email-id="{{ reader.email_id }}"
+                data-claimed-by="{{ review.claimed_by or '' }}"
+                data-csrf-token="{{ csrf_token }}">
+          {% if review.claimed_by and review.claimed_by == _me %}释放认领{% elif review.claimed_by %}接管审阅{% else %}认领审阅{% endif %}
+        </button>
+      </div>
+    </section>
+
     <section class="panel">
       <h3>公开性审查（第 4 步）</h3>
       <form class="disclosure-form" data-email-id="{{ reader.email_id }}">
@@ -120,6 +182,27 @@
         </div>
         <span class="save-msg" data-disclosure-msg></span>
       </form>
+    </section>
+
+    <section class="panel">
+      <h3>审稿流转记录</h3>
+      {% if audit_logs %}
+      <ul class="audit-list">
+        {% for log in audit_logs %}
+        <li>
+          <strong>{{ log.editor_name }}</strong>
+          <span class="cat">{{ log.action }}</span>
+          {% if log.old_value or log.new_value %}
+          <span>{{ log.old_value or '—' }} → {{ log.new_value or '—' }}</span>
+          {% endif %}
+          {% if log.note %}<div class="hint-inline">{{ log.note }}</div>{% endif %}
+          <div class="hint-inline">{{ log.created_at[:19].replace('T', ' ') }}</div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="hint">暂无协同流转记录</p>
+      {% endif %}
     </section>
   </aside>
 </div>

@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}事件档案与群体升格 | 报社爆料筛选操作台{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Layer 2 · 事件聚类引擎</div>
+    <h1>事件档案与群体投诉自动升格</h1>
+    <p class="page-desc">系统会自动将近重复改字群发折叠到同一事件，并按实体与主题归并关联爆料；当同一事件汇聚 ≥ 3 位独立发件人且非噪音时，自动升格为 B/A 级系统性事件，防止群体民生大案被压在 C/D 级。</p>
+  </div>
+  <div class="page-actions">
+    <button type="button" id="cases-rebuild-btn" class="btn-secondary" data-csrf-token="{{ csrf_token }}">立即重新聚类</button>
+    <a class="btn-primary" href="/leads">前往第 3 步人工复核 →</a>
+  </div>
+</div>
+
+<section class="metrics-row">
+  <div class="metric-card">
+    <span class="metric-label">全部事件档案</span>
+    <span class="metric-num">{{ counts.get('ALL', 0) }}</span>
+    <span class="metric-sub">自动归并后的独立事件</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">群体自动升格</span>
+    <span class="metric-num is-accent">{{ counts.get('ESCALATED', 0) }}</span>
+    <span class="metric-sub">≥3 独立发件人触发升格</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">多封关联事件</span>
+    <span class="metric-num is-ok">{{ counts.get('MULTI', 0) }}</span>
+    <span class="metric-sub">包含 2 封及以上爆料</span>
+  </div>
+  <div class="metric-card">
+    <span class="metric-label">高优事件（S/A/B）</span>
+    <span class="metric-num">{{ counts.get('HIGH', 0) }}</span>
+    <span class="metric-sub">建议编辑部优先跟进</span>
+  </div>
+</section>
+
+<div class="tabs" role="tablist">
+  <a class="tab {% if view == 'ALL' %}active{% endif %}" href="/cases?view=ALL">
+    全部事件 <span class="tab-count">{{ counts.get('ALL', 0) }}</span>
+  </a>
+  <a class="tab {% if view == 'ESCALATED' %}active{% endif %}" href="/cases?view=ESCALATED">
+    群体自动升格 <span class="tab-count">{{ counts.get('ESCALATED', 0) }}</span>
+  </a>
+  <a class="tab {% if view == 'MULTI' %}active{% endif %}" href="/cases?view=MULTI">
+    多封合并 / 折叠 <span class="tab-count">{{ counts.get('MULTI', 0) }}</span>
+  </a>
+  <a class="tab {% if view == 'HIGH' %}active{% endif %}" href="/cases?view=HIGH">
+    S/A/B 高优事件 <span class="tab-count">{{ counts.get('HIGH', 0) }}</span>
+  </a>
+</div>
+
+<div class="disclosure-list">
+{% for c in cases %}
+  <article class="disclosure-card {% if c.escalated %}is-escalated-case{% endif %}">
+    <div class="lead-card-top">
+      <div class="lead-badges">
+        <span class="badge priority-{{ c.case_priority|lower }}">事件 {{ c.case_priority }} 级</span>
+        <span class="score-num">{{ "%.0f"|format(c.case_score) }} 分</span>
+        <span class="badge track-{{ c.primary_track|lower }}">{{ c.primary_track_label }}</span>
+        {% if c.escalated %}
+        <span class="badge priority-s">群体自动升格</span>
+        {% endif %}
+        <span class="pat">{{ c.email_count }} 封邮件 · {{ c.distinct_sender_count }} 位独立发件人</span>
+        {% if c.near_duplicate_count > 0 %}
+        <span class="cat">已折叠 {{ c.near_duplicate_count }} 封近重复</span>
+        {% endif %}
+      </div>
+      <div class="lead-badges">
+        <span class="hint-inline">更新于 {{ c.updated_at[:19].replace('T', ' ') }}</span>
+      </div>
+    </div>
+
+    <h3 class="lead-title">{{ c.title[:120] or '(未命名事件)' }}</h3>
+
+    {% if c.escalated and c.escalation_reason %}
+    <div class="notice ok" style="margin: 8px 0;"><strong>升格依据：</strong>{{ c.escalation_reason }}</div>
+    {% endif %}
+
+    {% if c.entities or c.categories %}
+    <div class="lead-badges" style="margin: 6px 0 10px;">
+      {% for cat in c.categories[:6] %}<span class="cat">{{ cat }}</span>{% endfor %}
+      {% for ent in c.entities[:8] %}<span class="pat">{{ ent }}</span>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th>单封标题</th><th>单封评分</th><th>归并状态</th><th>复核状态</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+        {% for m in c.members %}
+          <tr>
+            <td class="subject-cell">
+              <a href="/emails/{{ m.email_id }}/reader">{{ m.subject[:96] or '(无标题)' }}</a>
+            </td>
+            <td>
+              <span class="badge priority-{{ m.priority|lower }}">{{ m.priority }}</span>
+              <span class="score-num">{{ "%.0f"|format(m.final_score) }}</span>
+            </td>
+            <td>
+              {% if m.is_near_duplicate %}
+              <span class="cat">近重复折叠（相似度 {{ "%.0f"|format(m.similarity * 100) }}%）</span>
+              {% else %}
+              <span class="hint-inline">独立线索（关联度 {{ "%.0f"|format(m.similarity * 100) }}%）</span>
+              {% endif %}
+            </td>
+            <td><span class="badge review-{{ m.review_status|lower }}">{{ m.review_status }}</span></td>
+            <td>
+              <a class="btn-secondary btn-sm" href="/emails/{{ m.email_id }}/reader">阅读原文</a>
+              <a class="btn-secondary btn-sm" href="/emails/{{ m.email_id }}">系统研判</a>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+{% else %}
+  <section class="panel">
+    <div class="empty-state">
+      <strong>当前视图下还没有事件档案</strong>
+      在完成第 2 步评分后，系统会自动建立事件档案；你也可以点击右上角「立即重新聚类」手动对历史邮件执行聚类。
+    </div>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

@@ -122,6 +122,14 @@
       {% endif %}
     </div>
 
+    <div class="news-hits-box" data-news-hits-box hidden>
+      <div class="ai-disclosure-head">
+        <strong>RackNerd 实时新闻库比对结果</strong>
+        <span class="hint-inline" data-news-hits-meta></span>
+      </div>
+      <ul class="precheck-list" data-news-hits-list></ul>
+    </div>
+
     <div class="ai-disclosure-box" data-ai-box {% if not item.ai_disclosure_status %}hidden{% endif %}>
       <div class="ai-disclosure-head">
         <strong>AI 公开性复核建议</strong>
@@ -139,6 +147,10 @@
         <textarea name="public_evidence_note" rows="2" maxlength="5000" placeholder="例如：已在主流媒体检索未见报道；或 2025 年曾报道但本邮件提供了新银行流水。">{{ item.public_evidence_note }}</textarea>
       </label>
       <div class="disclosure-actions">
+        <button type="button" class="btn-secondary btn-sm news-search-btn"
+                data-email-id="{{ item.email_id }}"
+                data-query="{{ item.search_query }}"
+                {% if not news_bridge_status.available %}data-disabled-reason="{{ news_bridge_status.message }}"{% endif %}>查 RackNerd 新闻库</button>
         <button type="button" class="btn-secondary btn-sm ai-disclosure-btn" data-email-id="{{ item.email_id }}" {% if not ai_status.available %}data-disabled-reason="{{ ai_status.message }}"{% endif %}>AI 公开性复核</button>
         <button type="button" class="btn-success btn-sm disclosure-decision-btn" data-public-status="UNPUBLIC">未公开（独家 · 纳入导出）</button>
         <button type="button" class="btn-secondary btn-sm disclosure-decision-btn" data-public-status="PARTIAL_NEW">部分公开（含新证 · 纳入导出）</button>

@@ -37,6 +37,7 @@ from ...workbench.exposure_planner import (
 )
 from ...workbench.job_repository import WorkbenchRepository
 from ...workbench.llm_profiles import load_llm_profiles, profile_status
+from ...workbench.news_bridge_client import resolve_news_bridge_config
 from ...workbench.review_export import count_exportable_emails
 from ...workbench.runtime_settings import get_selected_profile_id
 
@@ -271,6 +272,7 @@ def disclosure_page(request: Request,
             conn, public_filter=pub_filter, q=query_text, page=page, page_size=page_size)
         wf = get_workflow_counts(conn)
     ai_cfg = resolve_ai_disclosure_endpoint(db_path=db_path)
+    nb_cfg = resolve_news_bridge_config(db_path=db_path)
     total_pages = max(1, (total + page_size - 1) // page_size)
     return request.app.state.templates.TemplateResponse(
         request, "disclosure_check.html", {
@@ -290,6 +292,10 @@ def disclosure_page(request: Request,
                 "available": bool(ai_cfg.get("available")),
                 "model": str(ai_cfg.get("model") or ""),
                 "message": str(ai_cfg.get("message") or ""),
+            },
+            "news_bridge_status": {
+                "available": bool(nb_cfg.get("available")),
+                "message": str(nb_cfg.get("message") or ""),
             },
             "csrf_token": request.app.state.csrf_token,
         })
@@ -339,6 +345,7 @@ def exposure_page(request: Request,
         saved_hotspot = get_saved_hotspot_context(conn)
         wf = get_workflow_counts(conn)
     ai_cfg = resolve_ai_disclosure_endpoint(db_path=db_path)
+    nb_cfg = resolve_news_bridge_config(db_path=db_path)
     ai_pending_count = sum(1 for p in plans if not p.ai_plan)
     return request.app.state.templates.TemplateResponse(
         request, "exposure_plans.html", {
@@ -354,6 +361,36 @@ def exposure_page(request: Request,
                 "available": bool(ai_cfg.get("available")),
                 "model": str(ai_cfg.get("model") or ""),
                 "message": str(ai_cfg.get("message") or ""),
+            },
+            "news_bridge_status": {
+                "available": bool(nb_cfg.get("available")),
+                "message": str(nb_cfg.get("message") or ""),
+            },
+            "workflow_counts": wf,
+            "csrf_token": request.app.state.csrf_token,
+        })
+
+
+@router.get("/cases", response_class=HTMLResponse)
+def cases_page(request: Request, view: str = Query("ALL")):
+    from ...workbench.event_clustering import list_event_cases
+    v = str(view or "ALL").strip().upper()
+    if v not in ("ALL", "ESCALATED", "MULTI", "HIGH"):
+        v = "ALL"
+    db_path = request.app.state.db_path
+    with connect_dashboard(db_path) as conn:
+        cases, counts = list_event_cases(conn, view=v)
+        wf = get_workflow_counts(conn)
+    nb_cfg = resolve_news_bridge_config(db_path=db_path)
+    return request.app.state.templates.TemplateResponse(
+        request, "cases.html", {
+            "request": request,
+            "cases": cases,
+            "counts": counts,
+            "view": v,
+            "news_bridge_status": {
+                "available": bool(nb_cfg.get("available")),
+                "message": str(nb_cfg.get("message") or ""),
             },
             "workflow_counts": wf,
             "csrf_token": request.app.state.csrf_token,

@@ -99,10 +99,21 @@ class PipelineFactory:
                 named_advisor.allow_llm = False
 
         allow_llm = bool(runtime_config.llm_enabled)
+        if allow_llm and mode == "api" and db is not None:
+            try:
+                from .feedback_calibrator import build_feedback_fewshot_block
+                from .runtime_settings import get_funnel_settings
+                if get_funnel_settings(db.conn).get("feedback_fewshot_enabled", True):
+                    fs_block = build_feedback_fewshot_block(db.conn)
+                    if fs_block:
+                        screener._prompt = (screener._prompt or "") + fs_block
+            except Exception:
+                pass
         return ScreeningPipeline(
             config, db=db, llm_screener=screener,
             llm_trigger_score=llm_trigger_score,
             allow_llm=allow_llm,
+            ocr_enabled=bool(getattr(runtime_config, "ocr_enabled", False)),
             release_advisor=release_advisor,
             named_advisor=named_advisor,
         )

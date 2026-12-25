@@ -69,6 +69,7 @@
         {% endfor %}
       </div>
       <div class="lead-badges">
+        <span class="badge claim-badge" data-claim-badge {% if not item.claimed_by %}hidden{% endif %}>{% if item.claimed_by %}🔒 {{ item.claimed_by }} 审阅中{% endif %}</span>
         <span class="badge review-{{ item.review_status|lower }}" data-review-badge>{{ item.review_status_label }}</span>
         {% if item.review_status in ('PRIORITY','VERIFIED') %}
         <span class="badge pub-{{ item.public_status|lower }}">{{ item.public_status_label }}</span>
@@ -88,6 +89,13 @@
       <div class="lead-links">
         <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}/reader">阅读原文与附件</a>
         <a class="btn-secondary btn-sm" href="/emails/{{ item.email_id }}">查看系统研判</a>
+        {% set _me = get_request_editor(request) %}
+        <button type="button" class="btn-secondary btn-sm claim-btn"
+                data-email-id="{{ item.email_id }}"
+                data-claimed-by="{{ item.claimed_by or '' }}"
+                data-csrf-token="{{ csrf_token }}">
+          {% if item.claimed_by and item.claimed_by == _me %}释放认领{% elif item.claimed_by %}接管审阅{% else %}认领审阅{% endif %}
+        </button>
       </div>
       <div class="quick-actions">
         <select class="reason-select" data-reason-select="{{ item.email_id }}" aria-label="误判原因（可选）">

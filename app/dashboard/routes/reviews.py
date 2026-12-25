@@ -21,6 +21,12 @@ from ...workbench.exposure_planner import (
     save_ai_exposure_plan,
     save_hotspot_context,
 )
+from ...workbench.news_bridge_client import (
+    NewsBridgeError,
+    fetch_news_bridge_hotspots,
+    resolve_news_bridge_config,
+    search_news_bridge,
+)
 from ...workbench.review_export import (
     NoReviewedEmailsError,
     create_review_export_zip,
@@ -77,6 +83,9 @@ def review_post(request: Request, email_id: str,
             conn, email_id, data["review_status"], data["editor_note"],
             reason_tag=fb["reason_tag"],
         )
+        from ...workbench.collab import get_request_editor, log_review_audit
+        log_review_audit(conn, email_id, get_request_editor(request), "REVIEW",
+                         f"{review.status_label}" + (f"（{data['editor_note'][:60]}）" if data["editor_note"] else ""))
         conn.commit()
     return {
         "email_id": email_id,
@@ -104,6 +113,9 @@ def disclosure_post(request: Request, email_id: str,
             raise HTTPException(status_code=404, detail="not found")
         review = save_disclosure_review(
             conn, email_id, data["public_status"], data["public_evidence_note"])
+        from ...workbench.collab import get_request_editor, log_review_audit
+        log_review_audit(conn, email_id, get_request_editor(request), "DISCLOSURE",
+                         review.public_status_label)
         conn.commit()
     return {
         "email_id": email_id,
@@ -196,6 +208,7 @@ def _run_single_ai_disclosure(db_path, email_id: str) -> dict:
             known_hits = []
             old_signals = []
             new_signals = []
+            search_query = subject
         else:
             subject = target_item.subject
             summary = target_item.summary
@@ -205,7 +218,18 @@ def _run_single_ai_disclosure(db_path, email_id: str) -> dict:
             known_hits = target_item.known_case_hits
             old_signals = target_item.old_news_signals
             new_signals = target_item.new_info_signals
+            search_query = target_item.search_query or subject
         raw_body = str(row["body_text"] or "")
+
+    news_hits = []
+    news_bridge_checked = False
+    if resolve_news_bridge_config(db_path=db_path).get("available"):
+        try:
+            res_news = search_news_bridge(db_path, search_query, days=90, limit=5)
+            news_hits = res_news.get("articles") or []
+            news_bridge_checked = True
+        except NewsBridgeError:
+            news_bridge_checked = False
 
     result = run_ai_disclosure_check(
         db_path=db_path,
@@ -218,6 +242,8 @@ def _run_single_ai_disclosure(db_path, email_id: str) -> dict:
         known_case_hits=known_hits,
         old_news_signals=old_signals,
         new_info_signals=new_signals,
+        news_hits=news_hits,
+        news_bridge_checked=news_bridge_checked,
     )
     formatted_note = result.format_note()
     with connect_dashboard(db_path) as conn:
@@ -233,7 +259,38 @@ def _run_single_ai_disclosure(db_path, email_id: str) -> dict:
         "ai_disclosure_model": review.ai_disclosure_model,
         "ai_disclosure_at": review.ai_disclosure_at,
         "confidence": result.confidence,
+        "news_bridge_checked": news_bridge_checked,
+        "news_hits_count": len(news_hits),
+        "news_hits": news_hits,
     }
+
+
+@router.post("/emails/{email_id}/disclosure/news-search")
+def disclosure_news_search(request: Request, email_id: str,
+                           q: str = Form(""),
+                           days: int = Form(90),
+                           csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    db_path = request.app.state.db_path
+    query_str = (q or "").strip()
+    if not query_str:
+        with connect_dashboard(db_path) as conn:
+            items, _, _ = list_disclosure_queue(conn, public_filter="ALL", page=1, page_size=500)
+            target = next((it for it in items if it.email_id == email_id), None)
+            if target is not None:
+                query_str = target.search_query or target.subject
+            else:
+                row = conn.execute("SELECT subject FROM emails WHERE email_id=?", (email_id,)).fetchone()
+                if row is None:
+                    raise HTTPException(status_code=404, detail="not found")
+                query_str = str(row["subject"] or "")
+    try:
+        res = search_news_bridge(db_path, query_str, days=days, limit=8)
+    except NewsBridgeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"email_id": email_id, **res}
 
 
 @router.post("/emails/{email_id}/disclosure/ai-check")
@@ -277,6 +334,14 @@ def disclosure_ai_check_batch(request: Request,
         "results": results,
         "errors": errors,
     }
+
+
+@router.post("/feedback/backtest")
+def feedback_backtest_route(request: Request, csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    from ...workbench.feedback_calibrator import run_feedback_backtest
+    with connect_dashboard(request.app.state.db_path) as conn:
+        return run_feedback_backtest(conn)
 
 
 @router.post("/feedback/{email_id}")
@@ -365,6 +430,13 @@ def _run_single_ai_exposure(db_path, email_id: str, hotspot_context: str = "") -
         editor_note = str(dr["editor_note"] or "") if dr else ""
 
     effective_hotspot = (hotspot_context or "").strip() or saved_hotspot
+    if not effective_hotspot and resolve_news_bridge_config(db_path=db_path).get("available"):
+        try:
+            hs = fetch_news_bridge_hotspots(db_path, hours=72, limit=20)
+            if hs.get("summary_text"):
+                effective_hotspot = hs["summary_text"]
+        except NewsBridgeError:
+            pass
     ai_plan = generate_ai_exposure_plan(
         db_path=db_path,
         plan=plans[0],
@@ -376,6 +448,24 @@ def _run_single_ai_exposure(db_path, email_id: str, hotspot_context: str = "") -
         ai_at = save_ai_exposure_plan(conn, email_id, ai_plan, model=str(ai_plan.get("model") or ""))
         conn.commit()
     return {"email_id": email_id, "ai_at": ai_at, **ai_plan}
+
+
+@router.post("/exposure/sync-hotspots")
+def exposure_sync_hotspots(request: Request,
+                           hours: int = Form(72),
+                           csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    db_path = request.app.state.db_path
+    try:
+        hs = fetch_news_bridge_hotspots(db_path, hours=hours, limit=20)
+    except NewsBridgeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    summary_text = hs.get("summary_text") or ""
+    if summary_text:
+        with connect_dashboard(db_path) as conn:
+            save_hotspot_context(conn, summary_text)
+            conn.commit()
+    return hs
 
 
 @router.post("/emails/{email_id}/exposure/ai")
@@ -431,6 +521,74 @@ def exposure_ai_batch(request: Request,
         "results": results,
         "errors": errors,
     }
+
+
+@router.post("/cases/rebuild")
+def cases_rebuild_route(request: Request, csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    from ...workbench.event_clustering import rebuild_event_cases
+    with connect_dashboard(request.app.state.db_path) as conn:
+        summary = rebuild_event_cases(conn)
+    return summary
+
+
+@router.post("/collab/editor")
+def collab_set_editor(request: Request,
+                      editor_name: str = Form(""),
+                      csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    from urllib.parse import quote
+    from fastapi.responses import JSONResponse
+    from ...workbench.collab import normalize_editor_name
+    clean = normalize_editor_name(editor_name)
+    resp = JSONResponse({"editor_name": clean})
+    resp.set_cookie(
+        key="paodan_editor",
+        value=quote(clean, safe=""),
+        max_age=60 * 60 * 24 * 90,
+        httponly=False,
+        samesite="lax",
+    )
+    return resp
+
+
+@router.post("/emails/{email_id}/claim")
+def email_claim_route(request: Request, email_id: str,
+                      editor_name: str = Form(""),
+                      force: str = Form(""),
+                      csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    from ...workbench.collab import claim_email, get_request_editor
+    actor = (editor_name or "").strip() or get_request_editor(request)
+    is_force = str(force or "").strip().lower() in ("1", "true", "yes", "on")
+    with connect_dashboard(request.app.state.db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM emails WHERE email_id=?", (email_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="not found")
+        try:
+            res = claim_email(conn, email_id, actor, force=is_force)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        conn.commit()
+    return {"email_id": email_id, **res}
+
+
+@router.post("/emails/{email_id}/claim/release")
+def email_claim_release_route(request: Request, email_id: str,
+                              editor_name: str = Form(""),
+                              csrf_token: Optional[str] = Form(None)):
+    verify_csrf(request, csrf_token)
+    if not email_id or "/" in email_id or "\\" in email_id:
+        raise HTTPException(status_code=404, detail="not found")
+    from ...workbench.collab import get_request_editor, release_email_claim
+    actor = (editor_name or "").strip() or get_request_editor(request)
+    with connect_dashboard(request.app.state.db_path) as conn:
+        res = release_email_claim(conn, email_id, actor)
+        conn.commit()
+    return {"email_id": email_id, **res}
+
 
 
 

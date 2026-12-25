@@ -53,12 +53,20 @@ def create_app(db_path: str | Path | None = None,
     app.state.dashboard_config = cfg
     app.state.csrf_token = secrets.token_urlsafe(24)
     app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    from ..workbench.collab import get_request_editor, is_team_mode
+    team_mode = is_team_mode()
+    app.state.team_mode = team_mode
+    app.state.templates.env.globals["get_request_editor"] = get_request_editor
+    app.state.templates.env.globals["is_team_mode"] = team_mode
     app.state.import_staging_root = (Path(import_staging_root) if import_staging_root
                                     else user_data_root() / "data" / "import_staging")
     app.state.job_runner = JobRunner(resolved_db, staging_root=app.state.import_staging_root)
     app.state.job_runner.recover_on_startup()
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["*"] if team_mode else ALLOWED_HOSTS,
+    )
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -116,9 +124,11 @@ def create_app(db_path: str | Path | None = None,
 
 
 def main(argv=None) -> int:
+    import os
     parser = argparse.ArgumentParser(prog="python -m app.dashboard.server")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--db", default=None)
     parser.add_argument("--selfcheck", action="store_true")
     args = parser.parse_args(argv)
     cfg = load_dashboard_config()
@@ -130,16 +140,17 @@ def main(argv=None) -> int:
     if args.selfcheck:
         print("Dashboard selfcheck: PASS")
         return 0
+    target_db = args.db or os.getenv("PAODAN_DB_PATH") or DB_PATH
     try:
-        resolved_db = ensure_database(DB_PATH)
+        resolved_db = ensure_database(target_db)
     except Exception as e:
         print("Dashboard startup FAIL: %s" % e, file=sys.stderr)
         return 1
     import uvicorn
-    print("Paodan V5.0.2 Local Workbench")
+    print("Paodan V6.0 Local & Team Workbench")
     print(f"http://{cfg.host}:{cfg.port}")
     print(f"database: {Path(resolved_db).name}")
-    uvicorn.run(create_app(DB_PATH), host=cfg.host, port=cfg.port, log_level="warning")
+    uvicorn.run(create_app(resolved_db), host=cfg.host, port=cfg.port, log_level="warning")
     return 0
 
 

@@ -13,7 +13,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 PIPELINE_VERSION = "4.1.1"
 
 
@@ -380,6 +380,54 @@ def migration_008_v530_ai_exposure(conn: sqlite3.Connection) -> None:
     _add_column(conn, "dashboard_reviews", "ai_exposure_at", "TEXT")
 
 
+def migration_009_v600_cases_and_collab(conn: sqlite3.Connection) -> None:
+    """V6.0: 事件聚类档案表 + 近重复映射 + 编辑部认领锁与流转审计表。"""
+    _add_column(conn, "dashboard_reviews", "claimed_by", "TEXT NOT NULL DEFAULT ''")
+    _add_column(conn, "dashboard_reviews", "claimed_at", "TEXT")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS event_cases (
+            case_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            cluster_key TEXT NOT NULL DEFAULT '',
+            primary_track TEXT NOT NULL DEFAULT 'NONE',
+            categories_json TEXT NOT NULL DEFAULT '[]',
+            entities_json TEXT NOT NULL DEFAULT '[]',
+            email_count INTEGER NOT NULL DEFAULT 1,
+            distinct_sender_count INTEGER NOT NULL DEFAULT 1,
+            max_score REAL NOT NULL DEFAULT 0,
+            case_score REAL NOT NULL DEFAULT 0,
+            case_priority TEXT NOT NULL DEFAULT 'B',
+            escalated INTEGER NOT NULL DEFAULT 0,
+            escalation_reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'OPEN',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS case_emails (
+            email_id TEXT PRIMARY KEY,
+            case_id TEXT NOT NULL,
+            is_near_duplicate INTEGER NOT NULL DEFAULT 0,
+            similarity REAL NOT NULL DEFAULT 0,
+            linked_at TEXT NOT NULL,
+            FOREIGN KEY(email_id) REFERENCES emails(email_id),
+            FOREIGN KEY(case_id) REFERENCES event_cases(case_id)
+        );
+        CREATE TABLE IF NOT EXISTS review_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email_id TEXT NOT NULL,
+            editor_name TEXT NOT NULL DEFAULT '',
+            action TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_event_cases_priority ON event_cases(case_priority, case_score DESC)")
+    _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_case_emails_case_id ON case_emails(case_id)")
+    _safe_index(conn, "CREATE INDEX IF NOT EXISTS idx_review_audit_email ON review_audit_logs(email_id, created_at DESC)")
+
+
 @dataclass
 class Migration:
     version: int
@@ -396,6 +444,7 @@ MIGRATIONS: List[Migration] = [
     Migration(6, "V5.1 public disclosure review columns on dashboard_reviews", migration_006_v510_disclosure),
     Migration(7, "V5.2 AI disclosure review columns and feedback_samples table", migration_007_v520_feedback_and_ai_disclosure),
     Migration(8, "V5.3 AI exposure plan persistence columns on dashboard_reviews", migration_008_v530_ai_exposure),
+    Migration(9, "V6.0 event_cases clustering, editor claim locks, and review_audit_logs", migration_009_v600_cases_and_collab),
 ]
 
 

@@ -732,6 +732,172 @@
     });
   }
 
+  // ---------- RackNerd News Bridge: test, disclosure search, hotspot sync ----------
+  const nbTestBtn = document.getElementById('news-bridge-test-btn');
+  if (nbTestBtn) {
+    nbTestBtn.addEventListener('click', async function () {
+      const form = document.getElementById('news-bridge-form');
+      const urlEl = document.getElementById('news-bridge-url');
+      const tokenEl = document.getElementById('news-bridge-token');
+      const msgEl = document.getElementById('news-bridge-test-msg');
+      const csrfEl = form ? form.querySelector('input[name="csrf_token"]') : null;
+      const fd = new FormData();
+      fd.append('csrf_token', csrfEl ? csrfEl.value : '');
+      fd.append('base_url', urlEl ? urlEl.value : '');
+      fd.append('token', tokenEl ? tokenEl.value : '');
+      const oldText = nbTestBtn.textContent;
+      nbTestBtn.disabled = true;
+      nbTestBtn.textContent = '连接测试中…';
+      try {
+        const res = await fetch('/settings/news-bridge/test', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          if (msgEl) msgEl.textContent = '连接失败：' + (data.detail || ('HTTP ' + res.status));
+          showToast(data.detail || '新闻库连接测试失败', 'error');
+          return;
+        }
+        const latest = data.latest_published_at ? (' · 最新入库 ' + String(data.latest_published_at).slice(0, 19)) : '';
+        const modeTag = data.schema_mode === 'tw_news_monitor' ? ' [tw-news-monitor 原生模式]' : '';
+        const extra = (data.total_article_texts ? (' · 正文 ' + data.total_article_texts + ' 篇') : '')
+          + (data.total_social_posts ? (' · 政界/KOL社群 ' + data.total_social_posts + ' 条') : '');
+        const text = '连接成功' + modeTag + '：表 ' + (data.table || '') + ' 共 ' + (data.total_articles || 0) + ' 条新闻' + extra + latest;
+        if (msgEl) msgEl.textContent = text;
+        showToast(text, 'ok');
+      } catch (err) {
+        if (msgEl) msgEl.textContent = '网络异常，无法连接新闻库';
+        showToast('网络异常，连接测试失败', 'error');
+      } finally {
+        nbTestBtn.disabled = false;
+        nbTestBtn.textContent = oldText;
+      }
+    });
+  }
+
+  function renderNewsHits(cardEl, data) {
+    if (!cardEl) return;
+    const box = cardEl.querySelector('[data-news-hits-box]');
+    const meta = cardEl.querySelector('[data-news-hits-meta]');
+    const list = cardEl.querySelector('[data-news-hits-list]');
+    if (!box || !list) return;
+    box.hidden = false;
+    const articles = Array.isArray(data.articles) ? data.articles : [];
+    if (meta) {
+      meta.textContent = '检索词「' + (data.query || '') + '」· 近 ' + (data.days || 90) + ' 天命中 ' + (data.total_hits || articles.length) + ' 篇';
+    }
+    list.replaceChildren();
+    if (!articles.length) {
+      const li = document.createElement('li');
+      li.textContent = '未在 RackNerd 新闻库检索到高度匹配报道（倾向未公开）。';
+      list.appendChild(li);
+      return;
+    }
+    articles.forEach(function (art) {
+      const li = document.createElement('li');
+      const prefix = '[' + String(art.published_at || '日期未知').slice(0, 16) + (art.source ? ' · ' + art.source : '') + '] ';
+      li.appendChild(document.createTextNode(prefix));
+      let safeUrl = '';
+      if (art.url) {
+        try {
+          const parsedUrl = new URL(art.url);
+          if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
+            safeUrl = parsedUrl.href;
+          }
+        } catch (err) {}
+      }
+      if (safeUrl) {
+        const a = document.createElement('a');
+        a.href = safeUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = art.title || '(无标题)';
+        li.appendChild(a);
+      } else {
+        const strong = document.createElement('strong');
+        strong.textContent = art.title || '(无标题)';
+        li.appendChild(strong);
+      }
+      if (art.snippet) {
+        const div = document.createElement('div');
+        div.className = 'hint-inline';
+        div.textContent = art.snippet;
+        li.appendChild(div);
+      }
+      list.appendChild(li);
+    });
+  }
+
+  document.querySelectorAll('.news-search-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      if (btn.dataset.disabledReason) {
+        showToast(btn.dataset.disabledReason, 'error');
+        return;
+      }
+      const emailId = btn.dataset.emailId;
+      const card = btn.closest('[data-disclosure-card]');
+      const form = btn.closest('.disclosure-form');
+      const csrfEl = form ? form.querySelector('input[name="csrf_token"]') : null;
+      if (!emailId) return;
+      const fd = new FormData();
+      fd.append('csrf_token', csrfEl ? csrfEl.value : '');
+      fd.append('q', btn.dataset.query || '');
+      fd.append('days', '90');
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '检索新闻库中…';
+      try {
+        const res = await fetch('/emails/' + encodeURIComponent(emailId) + '/disclosure/news-search', {
+          method: 'POST',
+          body: fd,
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '检索新闻库失败', 'error');
+          return;
+        }
+        renderNewsHits(card, data);
+        showToast('新闻库命中 ' + (data.total_hits || 0) + ' 篇相关报道', 'ok');
+      } catch (err) {
+        showToast('网络异常，检索新闻库失败', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    });
+  });
+
+  const syncHotspotsBtn = document.getElementById('exposure-sync-hotspots-btn');
+  if (syncHotspotsBtn) {
+    syncHotspotsBtn.addEventListener('click', async function () {
+      if (syncHotspotsBtn.dataset.disabledReason) {
+        showToast(syncHotspotsBtn.dataset.disabledReason, 'error');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('csrf_token', syncHotspotsBtn.dataset.csrfToken || exposureCsrf);
+      fd.append('hours', '72');
+      const oldText = syncHotspotsBtn.textContent;
+      syncHotspotsBtn.disabled = true;
+      syncHotspotsBtn.textContent = '同步热点中…';
+      try {
+        const res = await fetch('/exposure/sync-hotspots', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '同步热点失败', 'error');
+          return;
+        }
+        if (hotspotInput && data.summary_text) {
+          hotspotInput.value = data.summary_text;
+        }
+        showToast('已同步近 ' + (data.hours || 72) + ' 小时 ' + (data.article_count || 0) + ' 篇新闻热点', 'ok');
+      } catch (err) {
+        showToast('网络异常，同步热点失败', 'error');
+      } finally {
+        syncHotspotsBtn.disabled = false;
+        syncHotspotsBtn.textContent = oldText;
+      }
+    });
+  }
+
   // ---------- Step 5: Export selection checkboxes ----------
   const selectAll = document.getElementById('export-select-all');
   const exportBoxes = Array.from(document.querySelectorAll('.export-item-checkbox'));
@@ -780,6 +946,39 @@
     });
   }
 
+  // ---------- Sensitive Reader: Attachment image lightbox ----------
+  const lightbox = document.getElementById('att-lightbox');
+  const lightboxImg = document.getElementById('att-lightbox-img');
+  const lightboxTitle = document.getElementById('att-lightbox-title');
+  const lightboxOpen = document.getElementById('att-lightbox-open');
+  const lightboxClose = document.getElementById('att-lightbox-close');
+  if (lightbox && lightboxImg) {
+    function closeLightbox() {
+      lightbox.hidden = true;
+      lightboxImg.src = '';
+    }
+    document.querySelectorAll('.att-lightbox-trigger').forEach(function (link) {
+      link.addEventListener('click', function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        const href = link.getAttribute('href') || '';
+        if (!href) return;
+        lightboxImg.src = href;
+        lightboxImg.alt = link.dataset.title || '';
+        if (lightboxTitle) lightboxTitle.textContent = link.dataset.title || '附件原图';
+        if (lightboxOpen) lightboxOpen.href = href;
+        lightbox.hidden = false;
+      });
+    });
+    if (lightboxClose) lightboxClose.addEventListener('click', closeLightbox);
+    lightbox.addEventListener('click', function (e) {
+      if (e.target === lightbox) closeLightbox();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !lightbox.hidden) closeLightbox();
+    });
+  }
+
   // ---------- Step 2: Job progress polling ----------
   const progress = document.querySelector('.job-progress');
   if (progress && progress.dataset.jobId) {
@@ -812,4 +1011,225 @@
       } catch (err) {}
     }, 1500);
   }
+
+  // ---------- V6.0: LLM API one-click connection test ----------
+  const llmTestBtn = document.getElementById('llm-test-btn');
+  if (llmTestBtn) {
+    llmTestBtn.addEventListener('click', async function () {
+      const form = document.getElementById('custom-llm-form');
+      const msgEl = document.getElementById('llm-test-msg');
+      const csrfEl = form ? form.querySelector('input[name="csrf_token"]') : null;
+      const fd = new FormData();
+      fd.append('csrf_token', csrfEl ? csrfEl.value : '');
+      const oldText = llmTestBtn.textContent;
+      llmTestBtn.disabled = true;
+      llmTestBtn.textContent = '连接测试中…';
+      try {
+        const res = await fetch('/settings/llm/test', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          const errText = data.detail || ('HTTP ' + res.status);
+          if (msgEl) msgEl.textContent = '测试失败：' + errText;
+          showToast('LLM 连接失败：' + errText, 'error');
+          return;
+        }
+        const okText = '连接成功：模型 ' + (data.model || '') + ' · 延迟 ' + (data.latency_ms || 0) + ' ms';
+        if (msgEl) msgEl.textContent = okText;
+        showToast(okText, 'ok');
+      } catch (err) {
+        if (msgEl) msgEl.textContent = '网络异常，无法测试 LLM 接口';
+        showToast('网络异常，LLM 连接测试失败', 'error');
+      } finally {
+        llmTestBtn.disabled = false;
+        llmTestBtn.textContent = oldText;
+      }
+    });
+  }
+
+  // ---------- V6.0 Layer 2: Event cases manual rebuild ----------
+  const casesRebuildBtn = document.getElementById('cases-rebuild-btn');
+  if (casesRebuildBtn) {
+    casesRebuildBtn.addEventListener('click', async function () {
+      const fd = new FormData();
+      fd.append('csrf_token', casesRebuildBtn.dataset.csrfToken || '');
+      const oldText = casesRebuildBtn.textContent;
+      casesRebuildBtn.disabled = true;
+      casesRebuildBtn.textContent = '正在重新聚类…';
+      try {
+        const res = await fetch('/cases/rebuild', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '重新聚类失败', 'error');
+          return;
+        }
+        showToast(
+          '聚类完成：共 ' + (data.total_cases || 0) + ' 个事件，升格 ' + (data.escalated_cases || 0) + ' 个，折叠近重复 ' + (data.near_duplicates || 0) + ' 封',
+          'ok'
+        );
+        setTimeout(function () { window.location.reload(); }, 500);
+      } catch (err) {
+        showToast('网络异常，重新聚类失败', 'error');
+      } finally {
+        casesRebuildBtn.disabled = false;
+        casesRebuildBtn.textContent = oldText;
+      }
+    });
+  }
+
+  // ---------- V6.0 Layer 4: Feedback backtest sandbox ----------
+  const backtestBtn = document.getElementById('feedback-backtest-btn');
+  if (backtestBtn) {
+    backtestBtn.addEventListener('click', async function () {
+      const box = document.getElementById('backtest-result-box');
+      const meta = document.getElementById('backtest-summary-meta');
+      const tbody = document.getElementById('backtest-result-tbody');
+      const fd = new FormData();
+      fd.append('csrf_token', backtestBtn.dataset.csrfToken || '');
+      const oldText = backtestBtn.textContent;
+      backtestBtn.disabled = true;
+      backtestBtn.textContent = '回测计算中…';
+      try {
+        const res = await fetch('/feedback/backtest', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '规则回测失败', 'error');
+          return;
+        }
+        if (box) box.hidden = false;
+        if (meta) {
+          meta.textContent = '共回测 ' + (data.total || 0) + ' 条样本 · 误报拦截率 '
+            + (data.fp_fixed || 0) + '/' + (data.fp_total || 0) + ' (' + (data.fp_fix_rate || 0) + '%)'
+            + ' · 漏报捞回率 ' + (data.fn_recovered || 0) + '/' + (data.fn_total || 0) + ' (' + (data.fn_recovery_rate || 0) + '%)';
+        }
+        if (tbody) {
+          tbody.replaceChildren();
+          const rows = Array.isArray(data.items) ? data.items : [];
+          if (!rows.length) {
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 6;
+            td.textContent = '当前没有可回测的历史误判样本。';
+            tr.appendChild(td);
+            tbody.appendChild(tr);
+          } else {
+            rows.forEach(function (it) {
+              const tr = document.createElement('tr');
+              if (it.improved) tr.className = 'is-done';
+              const cells = [
+                it.feedback_type === 'FALSE_POSITIVE' ? '误报 FP' : (it.feedback_type === 'FALSE_NEGATIVE' ? '漏报 FN' : it.feedback_type),
+                it.subject || '(无标题)',
+                (it.old_priority || '') + ' (' + it.old_score + ')',
+                (it.new_priority || '') + ' (' + it.new_score + ')',
+                (Number(it.delta || 0) >= 0 ? '+' : '') + it.delta,
+                it.improved ? '已改善' : '待调优',
+              ];
+              cells.forEach(function (val) {
+                const td = document.createElement('td');
+                td.textContent = String(val);
+                tr.appendChild(td);
+              });
+              tbody.appendChild(tr);
+            });
+          }
+        }
+        showToast('离线回测完成', 'ok');
+      } catch (err) {
+        showToast('网络异常，回测失败', 'error');
+      } finally {
+        backtestBtn.disabled = false;
+        backtestBtn.textContent = oldText;
+      }
+    });
+  }
+
+  // ---------- V6.0 Layer 4: Editor identity & collaborative claim locks ----------
+  const editorBtn = document.getElementById('editor-identity-btn');
+  const editorNameEl = document.getElementById('editor-identity-name');
+  function currentEditorName() {
+    return (editorBtn && editorBtn.dataset.editor) ? editorBtn.dataset.editor : '本机编辑';
+  }
+  if (editorBtn) {
+    editorBtn.addEventListener('click', async function () {
+      const current = currentEditorName();
+      const input = window.prompt('请输入当前审稿编辑署名（用于认领锁与操作审计日志，最多 32 字）：', current);
+      if (input === null) return;
+      const clean = input.trim();
+      if (!clean) return;
+      const fd = new FormData();
+      fd.append('csrf_token', editorBtn.dataset.csrfToken || '');
+      fd.append('editor_name', clean);
+      try {
+        const res = await fetch('/collab/editor', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '更新编辑署名失败', 'error');
+          return;
+        }
+        const savedName = data.editor_name || clean;
+        editorBtn.dataset.editor = savedName;
+        if (editorNameEl) editorNameEl.textContent = savedName;
+        showToast('当前编辑已切换为：' + savedName, 'ok');
+        setTimeout(function () { window.location.reload(); }, 350);
+      } catch (err) {
+        showToast('网络异常，更新编辑署名失败', 'error');
+      }
+    });
+  }
+
+  document.querySelectorAll('.claim-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      const emailId = btn.dataset.emailId;
+      if (!emailId) return;
+      const me = currentEditorName();
+      const currentOwner = (btn.dataset.claimedBy || '').trim();
+      const isRelease = currentOwner && currentOwner === me;
+      const isTakeover = currentOwner && currentOwner !== me;
+      if (isTakeover) {
+        const ok = window.confirm('该线索当前由「' + currentOwner + '」认领审阅中，确定要接管吗？');
+        if (!ok) return;
+      }
+      const fd = new FormData();
+      fd.append('csrf_token', btn.dataset.csrfToken || (editorBtn ? editorBtn.dataset.csrfToken : '') || '');
+      fd.append('editor_name', me);
+      if (isTakeover) fd.append('force', '1');
+      const endpoint = isRelease
+        ? ('/emails/' + encodeURIComponent(emailId) + '/claim/release')
+        : ('/emails/' + encodeURIComponent(emailId) + '/claim');
+      btn.disabled = true;
+      try {
+        const res = await fetch(endpoint, { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || '认领操作失败', 'error');
+          return;
+        }
+        const owner = (data.claimed_by || '').trim();
+        btn.dataset.claimedBy = owner;
+        const card = btn.closest('[data-email-card]');
+        const badge = card ? card.querySelector('[data-claim-badge]') : null;
+        const emptyHint = card ? card.querySelector('[data-claim-empty]') : null;
+        if (owner) {
+          if (badge) {
+            badge.textContent = '🔒 ' + owner + ' 审阅中';
+            badge.hidden = false;
+          }
+          if (emptyHint) emptyHint.hidden = true;
+          btn.textContent = (owner === me) ? '释放认领' : '接管审阅';
+          showToast(data.conflict ? ('已由 ' + owner + ' 认领') : ('已认领审阅（' + owner + '）'), data.conflict ? 'error' : 'ok');
+        } else {
+          if (badge) {
+            badge.textContent = '';
+            badge.hidden = true;
+          }
+          if (emptyHint) emptyHint.hidden = false;
+          btn.textContent = '认领审阅';
+          showToast('已释放认领锁', 'ok');
+        }
+      } catch (err) {
+        showToast('网络异常，认领操作失败', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
 })();

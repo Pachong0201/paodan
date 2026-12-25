@@ -22,6 +22,8 @@ class JobRuntimeConfig:
     min_priority: str = "D"
     release_advisor_enabled: bool = True
     named_advisor_enabled: bool = True
+    llm_concurrency: int = 3
+    ocr_enabled: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

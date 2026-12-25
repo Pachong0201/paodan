@@ -57,3 +57,63 @@ def get_selected_profile_id(conn) -> str:
 def set_selected_profile_id(conn, profile_id: str) -> None:
     get_profile(profile_id)
     set_setting(conn, "last_llm_profile", profile_id)
+
+
+NEWS_BRIDGE_BASE_URL_KEY = "news_bridge_base_url"
+NEWS_BRIDGE_TOKEN_KEY = "news_bridge_token"
+NEWS_BRIDGE_ENABLED_KEY = "news_bridge_enabled"
+
+
+def get_news_bridge_settings(conn) -> dict:
+    """读取 RackNerd 新闻库只读桥接配置；token 仅在本地 SQLite 中使用。"""
+    raw_enabled = get_setting(conn, NEWS_BRIDGE_ENABLED_KEY, "")
+    base_url = get_setting(conn, NEWS_BRIDGE_BASE_URL_KEY, "").strip()
+    enabled = (raw_enabled == "1") if raw_enabled != "" else bool(base_url)
+    return {
+        "base_url": base_url,
+        "token": get_setting(conn, NEWS_BRIDGE_TOKEN_KEY, "").strip(),
+        "enabled": enabled,
+    }
+
+
+def set_news_bridge_settings(conn, base_url: str, *,
+                             token: str = "", clear_token: bool = False,
+                             enabled: bool = True) -> None:
+    set_setting(conn, NEWS_BRIDGE_BASE_URL_KEY, base_url.strip().rstrip("/"))
+    set_setting(conn, NEWS_BRIDGE_ENABLED_KEY, "1" if enabled else "0")
+    if clear_token:
+        set_setting(conn, NEWS_BRIDGE_TOKEN_KEY, "")
+    elif token and token.strip():
+        set_setting(conn, NEWS_BRIDGE_TOKEN_KEY, token.strip())
+
+
+DEEP_LLM_MODEL_KEY = "deep_llm_model"
+LLM_CONCURRENCY_KEY = "llm_concurrency"
+FEEDBACK_FEWSHOT_KEY = "feedback_fewshot_enabled"
+
+
+def get_funnel_settings(conn) -> dict:
+    """读取三级算力漏斗与自进化闭环设置。"""
+    raw_conc = get_setting(conn, LLM_CONCURRENCY_KEY, "3")
+    try:
+        conc = max(1, min(int(raw_conc or 3), 8))
+    except ValueError:
+        conc = 3
+    raw_fs = get_setting(conn, FEEDBACK_FEWSHOT_KEY, "1")
+    fewshot = raw_fs not in ("0", "false", "no", "off")
+    return {
+        "deep_model": get_setting(conn, DEEP_LLM_MODEL_KEY, "").strip(),
+        "llm_concurrency": conc,
+        "feedback_fewshot_enabled": fewshot,
+    }
+
+
+def set_funnel_settings(conn, *, deep_model: str = "",
+                        llm_concurrency: int = 3,
+                        feedback_fewshot_enabled: bool = True) -> None:
+    set_setting(conn, DEEP_LLM_MODEL_KEY, str(deep_model or "").strip())
+    conc = max(1, min(int(llm_concurrency or 3), 8))
+    set_setting(conn, LLM_CONCURRENCY_KEY, str(conc))
+    set_setting(conn, FEEDBACK_FEWSHOT_KEY, "1" if feedback_fewshot_enabled else "0")
+
+

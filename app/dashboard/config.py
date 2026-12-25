@@ -49,9 +49,10 @@ class DashboardConfig:
     source_file: str = ""
 
     def validate(self) -> None:
-        if self.host not in LOCAL_HOSTS:
+        team_mode = os.getenv("PAODAN_TEAM_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+        if self.host not in LOCAL_HOSTS and not team_mode:
             raise DashboardConfigError(
-                "V4.2 Dashboard 仅支持 localhost 绑定；拒绝 host=%s" % self.host)
+                "V4.2 Dashboard 仅支持 localhost 绑定；拒绝 host=%s（如需局域网多人协同请设置 PAODAN_TEAM_MODE=1）" % self.host)
         if self.page_size < 1:
             self.page_size = 30
         if self.max_page_size < self.page_size:

@@ -88,7 +88,7 @@ def test_exposure_ai_hotspot_timing_persistence_and_batch(tmp_path, monkeypatch)
     staging = tmp_path / "staging"
     with Database(db_path) as db:
         ver = db.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-        assert ver == SCHEMA_VERSION == 8
+        assert ver == SCHEMA_VERSION and ver >= 8
     _seed(db_path, "e1", "光电开发疑似利益输送", "S", 90.0, "POLITICAL", ["A05"], [])
     with Database(db_path) as db:
         db.conn.execute(

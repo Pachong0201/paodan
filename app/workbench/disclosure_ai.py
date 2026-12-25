@@ -73,15 +73,25 @@ class AIDisclosureResult:
         return "\n".join(parts)[:2000]
 
 
-def resolve_ai_disclosure_endpoint(db_path: str | Path | None = None) -> Dict[str, Any]:
-    """解析当前可用于公开性复核的 LLM API 配置；返回 available/base_url/model/api_key/message。"""
+def resolve_ai_disclosure_endpoint(db_path: str | Path | None = None,
+                                   tier: str = "deep") -> Dict[str, Any]:
+    """解析当前可用于公开性复核 / 深度曝光研判的 LLM API 配置。
+
+    当 tier='deep' 且用户在设置页填写了 Tier 2 旗舰模型（deep_llm_model）时，
+    自动使用旗舰模型进行高价值线索的深度研判，实现三级算力漏斗。
+    """
     policy = load_security_policy()
     profiles = load_llm_profiles(db_path=db_path)
     selected_id = ""
+    deep_model = ""
     if db_path and Path(db_path).exists():
         try:
             with sqlite3.connect(str(db_path)) as conn:
+                conn.row_factory = sqlite3.Row
                 selected_id = get_selected_profile_id(conn)
+                if tier == "deep":
+                    from .runtime_settings import get_funnel_settings
+                    deep_model = str(get_funnel_settings(conn).get("deep_model") or "").strip()
         except sqlite3.Error:
             selected_id = ""
 
@@ -102,7 +112,7 @@ def resolve_ai_disclosure_endpoint(db_path: str | Path | None = None) -> Dict[st
         if prof.type != "api":
             continue
         url = (prof.resolved_base_url() or "").strip().rstrip("/")
-        model = (prof.resolved_model() or "").strip()
+        model = deep_model if (tier == "deep" and deep_model) else (prof.resolved_model() or "").strip()
         if not url or not model:
             continue
         try:
@@ -122,9 +132,41 @@ def resolve_ai_disclosure_endpoint(db_path: str | Path | None = None) -> Dict[st
             "base_url": url,
             "model": model,
             "api_key": api_key,
+            "tier": "deep" if (tier == "deep" and deep_model) else "standard",
             "message": "",
         }
-    return {"available": False, "profile_id": "", "base_url": "", "model": "", "api_key": "", "message": last_err}
+    return {"available": False, "profile_id": "", "base_url": "", "model": "", "api_key": "", "tier": "none", "message": last_err}
+
+
+def test_llm_api_connection(db_path: str | Path | None = None,
+                            timeout: int = 15) -> Dict[str, Any]:
+    """设置页一键测试当前配置的 LLM API 连通性与鉴权。"""
+    cfg = resolve_ai_disclosure_endpoint(db_path=db_path, tier="standard")
+    if not cfg["available"]:
+        raise AIDisclosureError(cfg["message"])
+    headers = {"Content-Type": "application/json"}
+    if cfg["api_key"]:
+        headers["Authorization"] = f"Bearer {cfg['api_key']}"
+    body = {
+        "model": cfg["model"],
+        "temperature": 0,
+        "max_tokens": 8,
+        "messages": [{"role": "user", "content": "Reply OK"}],
+    }
+    try:
+        resp = requests.post(_endpoint_url(cfg["base_url"]), headers=headers, json=body, timeout=timeout)
+    except requests.RequestException as exc:
+        raise AIDisclosureError(f"连接 LLM API 失败：{str(exc)[:180]}") from exc
+    if resp.status_code == 401:
+        raise AIDisclosureError("LLM API 鉴权失败（HTTP 401），请核对 API Key。")
+    if resp.status_code >= 400:
+        raise AIDisclosureError(f"LLM API 返回 HTTP {resp.status_code}，请检查模型名称、地址与额度。")
+    return {
+        "ok": True,
+        "model": cfg["model"],
+        "profile_id": cfg["profile_id"],
+        "message": f"连接成功！模型 {cfg['model']} 响应正常。",
+    }
 
 
 def _endpoint_url(base_url: str) -> str:
@@ -172,6 +214,17 @@ def _build_user_prompt(payload: Dict[str, Any]) -> str:
         lines.append("本地旧案库命中：\n- " + "\n- ".join(hit_strs))
     else:
         lines.append("本地旧案库命中：无")
+    if payload.get("news_hits"):
+        nh_lines = []
+        for art in payload["news_hits"][:6]:
+            src = art.get("source") or "媒体未知"
+            dt = str(art.get("published_at") or "")[:16]
+            title = art.get("title") or ""
+            snip = art.get("snippet") or ""
+            nh_lines.append(f"[{dt} | {src}] {title}" + (f" — {snip[:100]}" if snip else ""))
+        lines.append("RackNerd 实时新闻库近90天检索命中：\n- " + "\n- ".join(nh_lines))
+    elif payload.get("news_bridge_checked"):
+        lines.append("RackNerd 实时新闻库近90天检索结果：未命中相关公开报道。")
     if payload.get("old_news_signals"):
         lines.append("旧闻/反向结果信号：" + "；".join(payload["old_news_signals"][:8]))
     if payload.get("new_info_signals"):
@@ -193,6 +246,8 @@ def run_ai_disclosure_check(
     known_case_hits: Optional[List[Dict[str, str]]] = None,
     old_news_signals: Optional[List[str]] = None,
     new_info_signals: Optional[List[str]] = None,
+    news_hits: Optional[List[Dict[str, Any]]] = None,
+    news_bridge_checked: bool = False,
     timeout: int = 45,
 ) -> AIDisclosureResult:
     cfg = resolve_ai_disclosure_endpoint(db_path=db_path)
@@ -209,6 +264,8 @@ def run_ai_disclosure_check(
         "known_case_hits": known_case_hits or [],
         "old_news_signals": [dashboard_safe_text(x) for x in (old_news_signals or []) if x],
         "new_info_signals": [dashboard_safe_text(x) for x in (new_info_signals or []) if x],
+        "news_hits": news_hits or [],
+        "news_bridge_checked": bool(news_bridge_checked),
     }
 
     headers = {"Content-Type": "application/json"}

@@ -21,10 +21,17 @@
     </a>
     <nav class="util-nav" aria-label="辅助导航">
       <a href="/" class="{% if _path == '/' %}active{% endif %}">总览</a>
+      <a href="/cases" class="{% if _path.startswith('/cases') %}active{% endif %}">事件档案{% if wf.get('cases_escalated', 0) > 0 %}（升格 {{ wf.get('cases_escalated', 0) }}）{% endif %}</a>
       <a href="/exposure" class="{% if _path.startswith('/exposure') %}active{% endif %}">曝光方案</a>
       <a href="/feedback" class="{% if _path.startswith('/feedback') %}active{% endif %}">误判样本{% if wf.get('feedback_total', 0) > 0 %}（{{ wf.get('feedback_total', 0) }}）{% endif %}</a>
       <a href="/review" class="{% if _path.startswith('/review') %}active{% endif %}">全部记录</a>
       <a href="/settings" class="{% if _path.startswith('/settings') %}active{% endif %}">AI 设置</a>
+      <button type="button" id="editor-identity-btn" class="editor-chip"
+              data-editor="{{ get_request_editor(request) }}"
+              data-csrf-token="{{ request.app.state.csrf_token }}"
+              title="点击切换当前审稿编辑署名（用于认领锁与操作审计日志）">
+        编辑：<strong id="editor-identity-name">{{ get_request_editor(request) }}</strong>{% if is_team_mode %} · 协同{% endif %}
+      </button>
     </nav>
   </div>
   <div class="stepper-wrap">

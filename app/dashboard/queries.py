@@ -186,6 +186,8 @@ def _build_list_sql(filters: Dict[str, Any], for_review: bool = False) -> tuple[
                COALESCE(dr.public_status,'UNCHECKED') AS public_status,
                COALESCE(dr.public_evidence_note,'') AS public_evidence_note,
                COALESCE(dr.public_checked_at,'') AS public_checked_at,
+               COALESCE(dr.claimed_by,'') AS claimed_by,
+               COALESCE(dr.claimed_at,'') AS claimed_at,
                ll.llm_json,
                CASE WHEN rq.email_id IS NOT NULL THEN 1 ELSE 0 END AS in_review
         FROM emails e
@@ -224,6 +226,7 @@ def _row_to_list_item(row: sqlite3.Row) -> EmailListItem:
     pol_cats, gov_cats = _categories_from_unified(unified)
     status = str(row["review_status"] or "UNREVIEWED")
     pub_status = str(row["public_status"] or "UNCHECKED")
+    rkeys = set(row.keys()) if hasattr(row, "keys") else set()
     return EmailListItem(
         email_id=str(row["email_id"]),
         subject=dashboard_safe_text(row["subject"] or ""),
@@ -241,6 +244,8 @@ def _row_to_list_item(row: sqlite3.Row) -> EmailListItem:
         public_status_label=PUBLIC_STATUS_LABELS.get(pub_status, pub_status),
         public_evidence_note=dashboard_safe_text(row["public_evidence_note"] or ""),
         editor_note=dashboard_safe_text(row["editor_note"] or ""),
+        claimed_by=str(row["claimed_by"] or "") if "claimed_by" in rkeys else "",
+        claimed_at=str(row["claimed_at"] or "") if "claimed_at" in rkeys else "",
     )
 
 
@@ -550,6 +555,8 @@ def get_review(conn: sqlite3.Connection, email_id: str) -> ReviewState:
         ai_disclosure_note=str(dr["ai_disclosure_note"] or "") if "ai_disclosure_note" in dr_keys else "",
         ai_disclosure_model=str(dr["ai_disclosure_model"] or "") if "ai_disclosure_model" in dr_keys else "",
         ai_disclosure_at=str(dr["ai_disclosure_at"] or "") if "ai_disclosure_at" in dr_keys else "",
+        claimed_by=str(dr["claimed_by"] or "") if "claimed_by" in dr_keys else "",
+        claimed_at=str(dr["claimed_at"] or "") if "claimed_at" in dr_keys else "",
     )
 
 
@@ -730,6 +737,9 @@ def get_workflow_counts(conn: sqlite3.Connection) -> Dict[str, int]:
     feedback_total = 0
     if _table_exists(conn, "feedback_samples"):
         feedback_total = one("SELECT COUNT(*) FROM feedback_samples")
+    cases_escalated = 0
+    if _table_exists(conn, "event_cases"):
+        cases_escalated = one("SELECT COUNT(*) FROM event_cases WHERE escalated=1")
     return {
         "ready_import_files": ready_import_files,
         "active_jobs": active_jobs,
@@ -739,6 +749,7 @@ def get_workflow_counts(conn: sqlite3.Connection) -> Dict[str, int]:
         "ready_export": ready_export,
         "public_old_count": public_old_count,
         "feedback_total": feedback_total,
+        "cases_escalated": cases_escalated,
     }
 
 

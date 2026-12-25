@@ -8,11 +8,27 @@
     <p class="page-desc">当你在人工复核中把 S/A/B 级标为「误报 / 价值有限」，或把 C/D 级捞回为「重点跟进 / 已核实」时，系统会自动脱敏沉淀到这里，形成规则与 Prompt 调优的错题本。</p>
   </div>
   <div class="page-actions">
+    <button type="button" id="feedback-backtest-btn" class="btn-primary" data-csrf-token="{{ csrf_token }}">一键规则回测沙盒</button>
     <a class="btn-secondary" href="/feedback/export?format=jsonl&amp;feedback_type={{ feedback_type_filter }}">导出 JSONL 校准集</a>
     <a class="btn-secondary" href="/feedback/export?format=json&amp;feedback_type={{ feedback_type_filter }}">导出 JSON</a>
-    <a class="btn-primary" href="/leads">返回第 3 步复核 →</a>
+    <a class="btn-secondary" href="/leads">返回第 3 步复核 →</a>
   </div>
 </div>
+
+<section class="panel" id="backtest-result-box" hidden>
+  <div class="section-head">
+    <h2>离线规则回测结果（当前规则引擎 vs 历史错题）</h2>
+    <span class="hint-inline" id="backtest-summary-meta"></span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>类型</th><th>标题</th><th>原评</th><th>现评</th><th>变化</th><th>回测判定</th></tr>
+      </thead>
+      <tbody id="backtest-result-tbody"></tbody>
+    </table>
+  </div>
+</section>
 
 <section class="metrics-row">
   <div class="metric-card">

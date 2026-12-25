@@ -1,0 +1,19 @@
+[Unit]
+Description=Paodan Read-Only News SQLite Bridge
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/paodan-news-bridge
+# 指向 tw-news-monitor 的 data/news.db（如有多库可用 NEWS_DB_PATHS=a.db,b.db）
+Environment=NEWS_DB_PATH=/opt/tw-news-monitor/data/news.db
+Environment=NEWS_BRIDGE_HOST=127.0.0.1
+Environment=NEWS_BRIDGE_PORT=8788
+Environment=NEWS_BRIDGE_TOKEN=CHANGE_ME_TO_STRONG_RANDOM_TOKEN
+# tw-news-monitor Schema v8 会自动识别 articles + article_texts + article_search(FTS5) + news_topics + social_post，无需手动指定列名。
+ExecStart=/usr/bin/python3 /opt/paodan-news-bridge/news_bridge.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
