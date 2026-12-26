@@ -23,7 +23,7 @@ from ..parsers import parse_attachment, parse_eml
 from ..parsers.attachment_parser import (PARSER_VERSION, ocr_cache_version, sha256_file)
 from ..preprocessing.normalization import Normalizer, to_simplified
 from ..rules.config_loader import RuleConfig
-from ..llm.schemas import FOCUS_SUPERVISION_TARGETS
+from ..llm.schemas import EXCLUDED_SUPERVISION_TARGETS, FOCUS_SUPERVISION_TARGETS
 from ..rules.negative_engine import PARTY_TERMS
 from ..rules.rule_engine import RuleEngine
 from ..scoring.scorer import FinalScorer
@@ -466,6 +466,11 @@ class ScreeningPipeline:
                 if final_score < 40.0:
                     final_score, final_priority = 40.0, "C"
                     fusion_reason = f"{fusion_reason}+llm_watch"
+            if getattr(llm, "supervision_target_type", "") in EXCLUDED_SUPERVISION_TARGETS:
+                # 编辑范围之外：不论证据强弱都移出待审（含 fast_track），但保留标记供复查。
+                llm_flags.append("OUT_OF_SCOPE")
+                final_score, final_priority = min(final_score, 35.0), "D"
+                fusion_reason = f"{fusion_reason}+out_of_scope"
         elif not is_hard_noise and body_mode:
             # 应由模型读正文却没读成（断线、限流、脱敏复检不过）：规则低分不可信，
             # 至少留在 C 级并打标记，避免线索静默沉到 D。
@@ -513,6 +518,8 @@ class ScreeningPipeline:
             if (llm.supervision_target_type in FOCUS_SUPERVISION_TARGETS
                     and fs.priority in ("S", "A", "B")):
                 rec.summary_zh = "【重点监督】" + rec.summary_zh
+            elif "OUT_OF_SCOPE" in llm_flags:
+                rec.summary_zh = "【非监督范围：其他政党】" + rec.summary_zh
         elif "LLM_UNREAD" in llm_flags:
             rec.summary_zh = "【AI 未读到本信，评分不可靠，请人工查看原文】" + rec.summary_zh
         vt = list(llm.verification_targets or [])

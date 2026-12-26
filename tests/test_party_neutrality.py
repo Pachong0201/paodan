@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""重点监督执政党，但证据标准不分党派：同样的事实换党籍，本地评分必须相同。"""
+"""只收执政党线索，由模型判定的对象类型决定；本地规则评分不看党籍，党籍不明与民生线索不得误滤。"""
 from __future__ import annotations
 
 from unittest.mock import patch
@@ -38,16 +38,26 @@ def test_same_facts_score_the_same_for_every_party(pipe, body):
     assert len(set(map(repr, results.values()))) == 1, results
 
 
-def test_prompt_focuses_on_ruling_party_without_excluding_others():
-    text = (NEWS_SIGNAL_DIR / "llm_email_screening_prompt.md").read_text(encoding="utf-8")
-    assert "重点监督执政党（目前为民进党）" in text
-    assert "不得仅因不属于重点对象而判为不相关" in text
+@pytest.mark.parametrize("target,priority,prefix", [
+    ("DPP_FIGURE", "B", "【重点监督】"),
+    ("DPP_POLICY", "B", "【重点监督】"),
+    ("OTHER_PARTY", "D", "【非监督范围：其他政党】"),
+    ("POLITICAL_FIGURE", "B", ""),      # 党籍不明，交人工
+    ("GOV_POLICY", "B", ""),
+    ("PUBLIC_LIVELIHOOD", "B", ""),
+])
+def test_only_explicit_other_party_is_filtered(tmp_path, target, priority, prefix):
+    # 含「内部公文 + 县长」会触发 fast_track；其他政党仍须移出待审
+    with patch(POST, return_value=_Resp("ACTIONABLE", target)):
+        rec = _pipe(tmp_path).process_document(_doc("縣長妹婿的公司三年拿下十一件工程，附內部公文。"))
+    assert rec.score.priority == priority
+    assert rec.summary_zh.startswith(prefix or "长照")
+    assert ("OUT_OF_SCOPE" in rec.unified_signals.risk_flags) is (target == "OTHER_PARTY")
 
 
-@pytest.mark.parametrize("target,marked", [("DPP_FIGURE", True), ("DPP_POLICY", True), ("POLITICAL_FIGURE", False)])
-def test_focus_label_marks_but_does_not_change_score(tmp_path, target, marked):
-    resp = _Resp("ACTIONABLE", target)
-    with patch(POST, return_value=resp):
-        rec = _pipe(tmp_path).process_document(_doc("縣長妹婿的公司三年拿下十一件工程。"))
-    assert rec.summary_zh.startswith("【重点监督】") is marked
-    assert (rec.score.final_score, rec.score.priority) == (60.0, "B")
+def test_party_names_reach_the_model(tmp_path):
+    # 模型靠邮件里的党名判定范围，脱敏不得把它遮掉
+    with patch(POST, return_value=_Resp("WATCH")) as post:
+        _pipe(tmp_path).process_document(_doc("國民黨籍縣長收錢，民進黨議員出面檢舉。"))
+    content = post.call_args.kwargs["json"]["messages"][1]["content"]
+    assert "国民党籍县长" in content and "民进党" in content

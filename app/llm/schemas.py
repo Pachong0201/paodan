@@ -26,10 +26,13 @@ VALID_LEVELS = {"S", "A", "B", "C", "D"}
 VALID_CATEGORIES = {f"A{i:02d}" for i in range(1, 19)}
 VALID_VERDICTS = {"ACTIONABLE", "WATCH", "TRIVIAL", "RUMOR", "NEWS_REPOST", "NOISE"}
 VALID_SUPERVISION_TARGETS = {
-    "DPP_FIGURE", "DPP_POLICY", "POLITICAL_FIGURE", "GOV_POLICY", "GOV_AGENCY", "PUBLIC_LIVELIHOOD", "NON_PUBLIC"
+    "DPP_FIGURE", "DPP_POLICY", "OTHER_PARTY", "POLITICAL_FIGURE", "GOV_POLICY", "GOV_AGENCY", "PUBLIC_LIVELIHOOD", "NON_PUBLIC"
 }
 # 编辑部重点监督对象（执政党）。只用于标示优先阅读，不参与评分；政党轮替时改这里与提示词。
 FOCUS_SUPERVISION_TARGETS = {"DPP_FIGURE", "DPP_POLICY"}
+# 编辑部决定不收的对象：一律降到 D 并打 OUT_OF_SCOPE 标记，邮件本身保留可查。
+# 要恢复收取其他政党的线索，把这里改成空集合即可。
+EXCLUDED_SUPERVISION_TARGETS = {"OTHER_PARTY"}
 
 REQUIRED_STR_FIELDS = ["evidence_stage", "allegation_status", "public_interest_reason",
                        "one_sentence_summary", "reason_for_attention"]
