@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""监督不分党派：同样的事实换党籍，结果必须相同；配置不得再单列某一党。"""
+"""重点监督执政党，但证据标准不分党派：同样的事实换党籍，本地评分必须相同。"""
 from __future__ import annotations
+
+from unittest.mock import patch
 
 import pytest
 
 from app.config import NEWS_SIGNAL_DIR
-from app.llm.schemas import VALID_SUPERVISION_TARGETS, validate_result
 from app.models import AttachmentDoc, EmailDocument
 from app.pipeline.screening_pipeline import ScreeningPipeline
 from app.rules.config_loader import RuleConfig
+from test_redacted_body_screening import POST, _Resp, _doc, _pipe
 
 PARTIES = ["民進黨", "國民黨", "民眾黨", "時代力量", "親民黨", "無黨籍"]
 BODIES = [
@@ -36,14 +38,16 @@ def test_same_facts_score_the_same_for_every_party(pipe, body):
     assert len(set(map(repr, results.values()))) == 1, results
 
 
-def test_prompt_and_config_name_no_party():
-    for name in ("llm_email_screening_prompt.md", "taxonomy.yaml", "scoring_rules.yaml"):
-        text = (NEWS_SIGNAL_DIR / name).read_text(encoding="utf-8")
-        for word in ("民进党", "国民党", "民众党", "DPP", "台当局"):
-            assert word not in text, (name, word)
+def test_prompt_focuses_on_ruling_party_without_excluding_others():
+    text = (NEWS_SIGNAL_DIR / "llm_email_screening_prompt.md").read_text(encoding="utf-8")
+    assert "重点监督执政党（目前为民进党）" in text
+    assert "不得仅因不属于重点对象而判为不相关" in text
 
 
-def test_legacy_target_values_still_load():
-    assert "DPP_FIGURE" not in VALID_SUPERVISION_TARGETS
-    _, cleaned, _ = validate_result({"supervision_target_type": "DPP_FIGURE"})
-    assert cleaned["supervision_target_type"] == "POLITICAL_FIGURE"
+@pytest.mark.parametrize("target,marked", [("DPP_FIGURE", True), ("DPP_POLICY", True), ("POLITICAL_FIGURE", False)])
+def test_focus_label_marks_but_does_not_change_score(tmp_path, target, marked):
+    resp = _Resp("ACTIONABLE", target)
+    with patch(POST, return_value=resp):
+        rec = _pipe(tmp_path).process_document(_doc("縣長妹婿的公司三年拿下十一件工程。"))
+    assert rec.summary_zh.startswith("【重点监督】") is marked
+    assert (rec.score.final_score, rec.score.priority) == (60.0, "B")

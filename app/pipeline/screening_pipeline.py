@@ -23,6 +23,7 @@ from ..parsers import parse_attachment, parse_eml
 from ..parsers.attachment_parser import (PARSER_VERSION, ocr_cache_version, sha256_file)
 from ..preprocessing.normalization import Normalizer, to_simplified
 from ..rules.config_loader import RuleConfig
+from ..llm.schemas import FOCUS_SUPERVISION_TARGETS
 from ..rules.negative_engine import PARTY_TERMS
 from ..rules.rule_engine import RuleEngine
 from ..scoring.scorer import FinalScorer
@@ -509,6 +510,9 @@ class ScreeningPipeline:
             # 规则摘要对口语来信多为空话；改用模型读正文后的概述。
             rec.summary_zh = (f"{llm.one_sentence_summary[:160]}"
                               f"（AI 依脱敏正文概述，综合评分{fs.final_score:.0f}/{fs.priority}级，尚待核实）")
+            if (llm.supervision_target_type in FOCUS_SUPERVISION_TARGETS
+                    and fs.priority in ("S", "A", "B")):
+                rec.summary_zh = "【重点监督】" + rec.summary_zh
         elif "LLM_UNREAD" in llm_flags:
             rec.summary_zh = "【AI 未读到本信，评分不可靠，请人工查看原文】" + rec.summary_zh
         vt = list(llm.verification_targets or [])

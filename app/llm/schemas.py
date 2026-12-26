@@ -26,10 +26,10 @@ VALID_LEVELS = {"S", "A", "B", "C", "D"}
 VALID_CATEGORIES = {f"A{i:02d}" for i in range(1, 19)}
 VALID_VERDICTS = {"ACTIONABLE", "WATCH", "TRIVIAL", "RUMOR", "NEWS_REPOST", "NOISE"}
 VALID_SUPERVISION_TARGETS = {
-    "POLITICAL_FIGURE", "GOV_POLICY", "GOV_AGENCY", "PUBLIC_LIVELIHOOD", "NON_PUBLIC"
+    "DPP_FIGURE", "DPP_POLICY", "POLITICAL_FIGURE", "GOV_POLICY", "GOV_AGENCY", "PUBLIC_LIVELIHOOD", "NON_PUBLIC"
 }
-# 旧版提示词只针对单一政党；沿用旧提示词或旧结果时换算为不分党派的新值。
-LEGACY_SUPERVISION_TARGETS = {"DPP_FIGURE": "POLITICAL_FIGURE", "DPP_POLICY": "GOV_POLICY"}
+# 编辑部重点监督对象（执政党）。只用于标示优先阅读，不参与评分；政党轮替时改这里与提示词。
+FOCUS_SUPERVISION_TARGETS = {"DPP_FIGURE", "DPP_POLICY"}
 
 REQUIRED_STR_FIELDS = ["evidence_stage", "allegation_status", "public_interest_reason",
                        "one_sentence_summary", "reason_for_attention"]
@@ -115,7 +115,6 @@ def validate_result(data: Any) -> tuple:
     else:
         cleaned["verdict"] = raw_verdict
     raw_target = str(cleaned.get("supervision_target_type") or "").strip().upper()
-    raw_target = LEGACY_SUPERVISION_TARGETS.get(raw_target, raw_target)
     if raw_target and raw_target not in VALID_SUPERVISION_TARGETS:
         errors.append(f"supervision_target_type={raw_target} 非法")
         cleaned["supervision_target_type"] = ""

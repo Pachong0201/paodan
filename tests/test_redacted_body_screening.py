@@ -35,8 +35,9 @@ class _Resp:
     status_code = 200
     text = ""
 
-    def __init__(self, verdict):
+    def __init__(self, verdict, target="PUBLIC_LIVELIHOOD"):
         self.verdict = verdict
+        self.target = target
 
     def raise_for_status(self):
         return None
@@ -49,7 +50,7 @@ class _Resp:
             "evidence_items": [], "negative_or_exculpatory_evidence": [], "new_information": [],
             "relationship_chain": [], "money_or_benefits": [], "verification_targets": [],
             "public_interest_reason": "", "one_sentence_summary": "长照申请等候近一年", "reason_for_attention": "",
-            "verdict": self.verdict, "supervision_target_type": "PUBLIC_LIVELIHOOD"}
+            "verdict": self.verdict, "supervision_target_type": self.target}
         return {"choices": [{"message": {"content": json.dumps(out, ensure_ascii=False)}}]}
 
 
