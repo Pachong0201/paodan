@@ -12,6 +12,7 @@ class PrivacyLevel(str, Enum):
     OFF = "OFF"
     STRUCTURED_ONLY = "STRUCTURED_ONLY"
     REDACTED_SNIPPETS = "REDACTED_SNIPPETS"
+    REDACTED_BODY = "REDACTED_BODY"      # 外发脱敏正文；附件内容仍不外发
 
     @classmethod
     def parse(cls, value: Any) -> "PrivacyLevel":
@@ -21,6 +22,7 @@ class PrivacyLevel(str, Enum):
             "STRUCTURED_ONLY": cls.STRUCTURED_ONLY,
             "REDACTED": cls.REDACTED_SNIPPETS,
             "REDACTED_SNIPPETS": cls.REDACTED_SNIPPETS,
+            "REDACTED_BODY": cls.REDACTED_BODY,
             "OFF": cls.OFF,
         }
         return aliases.get(raw, cls.STRUCTURED_ONLY)
@@ -106,6 +108,8 @@ class SafeLLMPayload:
     novelty_flags: List[str] = field(default_factory=list)
 
     safe_snippets: List[str] = field(default_factory=list)
+    # 仅 REDACTED_BODY 模式下由 body_redactor 填入；其余等级由 ensure_safe_payload 清空。
+    redacted_email: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     # V2/V3 专用白名单字段（仍不含原文/来源身份）

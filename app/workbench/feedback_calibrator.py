@@ -10,6 +10,8 @@ from ..dashboard.view_models import FEEDBACK_REASON_LABELS
 from ..models import EmailDocument
 from ..pipeline.screening_pipeline import ScreeningPipeline
 from ..rules.config_loader import RuleConfig
+from ..security.body_redactor import redact_body
+from ..security.models import PrivacyViolation
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -17,6 +19,14 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
     ).fetchone()
     return row is not None
+
+
+def _fewshot_text(value: Any) -> str:
+    """校准范例会拼进系统提示词随请求外发，须与正文同等脱敏；复检不过则整段舍弃。"""
+    try:
+        return dashboard_safe_text(redact_body(str(value or "")))[:90]
+    except PrivacyViolation:
+        return ""
 
 
 def build_feedback_fewshot_block(conn: sqlite3.Connection,
@@ -50,17 +60,17 @@ def build_feedback_fewshot_block(conn: sqlite3.Connection,
     if fp_rows:
         lines.append("### 典型误报（以下案例编辑确认价值低/应压低，避免给出 ACTIONABLE 或高分）：")
         for r in fp_rows:
-            subj = dashboard_safe_text(str(r["subject_snapshot"] or ""))[:90]
+            subj = _fewshot_text(r["subject_snapshot"])
             rlabel = FEEDBACK_REASON_LABELS.get(str(r["reason_tag"] or ""), "")
-            note = dashboard_safe_text(str(r["editor_note"] or ""))[:90]
+            note = _fewshot_text(r["editor_note"])
             detail = "；".join(x for x in (rlabel, note) if x)
             lines.append(f"- 标题：「{subj}」 → 人工判定为误报（原因：{detail or '非公共利益或无实锤'}）")
     if fn_rows:
         lines.append("### 典型漏报（以下案例系统曾压低，但编辑捞回为高价值，请重点警惕勿误杀）：")
         for r in fn_rows:
-            subj = dashboard_safe_text(str(r["subject_snapshot"] or ""))[:90]
+            subj = _fewshot_text(r["subject_snapshot"])
             rlabel = FEEDBACK_REASON_LABELS.get(str(r["reason_tag"] or ""), "")
-            note = dashboard_safe_text(str(r["editor_note"] or ""))[:90]
+            note = _fewshot_text(r["editor_note"])
             detail = "；".join(x for x in (rlabel, note) if x)
             lines.append(f"- 标题：「{subj}」 → 人工捞回为高价值线索（说明：{detail or '含重要公共监督价值'}）")
     return "\n".join(lines)

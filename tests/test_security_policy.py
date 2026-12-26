@@ -13,9 +13,11 @@ from app.security.models import SecurityBlockedError
 from app.security.policy import load_security_policy
 
 
-def test_default_policy_structured_only():
+def test_code_default_is_structured_only_and_shipped_config_sends_redacted_body(tmp_path):
+    # 没有配置文件时取最严等级；随附配置经编辑部决定改为外发脱敏正文。
+    assert load_security_policy(config_dir=tmp_path).privacy_level == "STRUCTURED_ONLY"
     p = load_security_policy(config_dir="config")
-    assert p.privacy_level == "STRUCTURED_ONLY"
+    assert p.privacy_level == "REDACTED_BODY"
     assert p.external_llm_enabled is True
     assert "api.openai.com" in p.allowed_hosts
     assert p.https_required is True
@@ -49,6 +51,6 @@ def test_env_overrides_yaml(monkeypatch):
 def test_allow_raw_external_env_is_ignored(monkeypatch):
     monkeypatch.setenv("ALLOW_RAW_EXTERNAL_LLM", "1")
     p = load_security_policy(config_dir="config")
-    assert p.privacy_level == "STRUCTURED_ONLY"
+    assert p.privacy_level == load_security_policy(config_dir="config").privacy_level == "REDACTED_BODY"
     # 不存在任何 raw bypass 字段
     assert not hasattr(p, "allow_raw_external_llm")

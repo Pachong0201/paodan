@@ -583,11 +583,20 @@ NONE        双方均弱
 
 ## 3. External LLM Privacy Gateway
 
-生产默认：
+随附配置（`config/security.yaml`）：
 
 ```text
-privacy_level = STRUCTURED_ONLY
+privacy_level = REDACTED_BODY
 ```
+
+`REDACTED_BODY` 模式下，除账单、群发广告等硬噪声外，每封邮件的标题与正文经 `app/security/body_redactor.py`
+脱敏后交外部模型判读。附件只告知类型与数量，内容、文件名、寄件人一律不外发。模型判 `ACTIONABLE` 的邮件至少进 B 级；
+模型没读成的邮件标记 `LLM_UNREAD` 并至少留在 C 级。脱敏复检不通过时正文不外发。
+
+脱敏只能降低、不能消除来源被辨认的风险：情节本身若只有少数人知道，仍可能指向爆料人。
+高风险来信请改用本地模型，或把 `privacy_level` 设为 `STRUCTURED_ONLY`（模型看不到正文，漏报会明显增加）。
+
+以下为各等级共同的限制。代码内建默认值仍为 `STRUCTURED_ONLY`：
 
 所有 External LLM 请求必须经过：
 
@@ -599,7 +608,7 @@ External 模型当前**看不到**：
 
 ```text
 原始 EML
-完整正文 / body_text / combined_text / original_text / normalized_text / html_body
+未脱敏的正文 / body_text / combined_text / original_text / normalized_text / html_body
 完整附件 / OCR 全文 / 原始 PDF / DOCX / XLSX / 图片
 sender 真实姓名 / sender email / recipients
 Message-ID 原文
@@ -713,7 +722,7 @@ CSV/Excel 所有邮件可控字段写文件前必须调用 `app/security/spreads
 
 ## 1. External LLM 安全边界
 
-- 生产默认仍为 `STRUCTURED_ONLY`。
+- 代码内建默认为 `STRUCTURED_ONLY`；随附配置自 pipeline 4.2.0 起为 `REDACTED_BODY`（见「External LLM Privacy Gateway」）。
 - External raw 永远禁止；不存在 `ALLOW_RAW_EXTERNAL_LLM` 一类绕过。
 - External 请求必须经过 `SafePayloadBuilder -> OutboundGuard final scan -> requests.post`。
 - Privacy Block 属于安全层 fail closed：`requests.post = 0`，但业务层必须降级继续本地规则、Final Score、Summary、Verification、SQLite、Excel、Review Queue。

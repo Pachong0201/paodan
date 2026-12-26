@@ -30,6 +30,19 @@ STAGE_GUESS_RE = re.compile(r"(E[0-5X])")
 SENSITIVE_KEYS = ("verification_targets", "reason_for_attention", "one_sentence_summary")
 
 
+REDACTED_BODY_NOTE = """
+
+## 本次输入说明（脱敏正文模式）
+用户消息是 JSON，其中 `redacted_email` 是经脱敏的邮件标题与正文，请以它为主要判断依据；其余字段是本地规则的粗筛结果。
+1. 规则分低、类别为空，只代表没有命中关键词，不代表没有价值，不得据此压低 verdict。
+2. `人物01`、`[机构]`、`[地名]`、`[某处]`、`[来源身分已隐去]`、`某月某日` 等是脱敏标记，原信中有具体信息。不得因此认定「缺少时间、地点、人物」而判 RUMOR。
+3. 不要猜测或还原任何被遮蔽的身分。
+4. 民生线索不要求有官员涉案。长照、医疗、食安、供水供电、教育、劳动、住房、环境污染、机构虐待等，只要有具体情节并指向制度缺口或主管机关失职，即可判 ACTIONABLE；写信人只讲自家遭遇但问题显然会普遍发生的，至少判 WATCH。
+5. 活动邀请、公关稿、政令宣导、投稿、求职、商业推销、订报服务判 NOISE；纯邻里或私人纠纷判 TRIVIAL。
+6. `one_sentence_summary` 用一句话写清「谁对谁做了什么、影响多大」，供编辑快速判断。
+"""
+
+
 def build_rule_context(rr: RuleResult) -> str:
     """把规则引擎结果渲染为 LLM 的「本邮件规则识别结果」附录."""
     lines = ["【本邮件规则识别结果】"]
@@ -160,16 +173,19 @@ class LLMScreener:
 
     def screen_safe(self, safe_payload, rule_result: RuleResult) -> LLMResult:
         """External 安全筛选入口：只发送 SafeLLMPayload。"""
+        prompt = self._prompt
+        if getattr(safe_payload, "redacted_email", ""):
+            prompt += REDACTED_BODY_NOTE
         try:
             if self.mode == "api" and self.client is not None:
-                out = self.client.chat_safe(self._prompt, safe_payload, retries=1)
+                out = self.client.chat_safe(prompt, safe_payload, retries=1)
             else:
                 # 模板模式不调用网络；为了保持链路，用规则结果生成结构。
                 out = self._screen_template("", "", "", rule_result)
             ok, cleaned, errors = validate_result(out)
             if not ok:
                 if self.mode == "api" and self.client is not None:
-                    out2 = self.client.chat_safe(self._prompt, safe_payload, retries=1)
+                    out2 = self.client.chat_safe(prompt, safe_payload, retries=1)
                 else:
                     out2 = self._screen_template("", "", "", rule_result)
                 ok, cleaned, errors = validate_result(out2)

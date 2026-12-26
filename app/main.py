@@ -142,7 +142,7 @@ def selfcheck(cfg: RuleConfig, config_dir: Path | None = None) -> int:
         if policy.privacy_level == "OFF":
             print("  [WARN] privacy_level=OFF 仍不允许 external raw string")
         if policy.privacy_level == "REDACTED_SNIPPETS":
-            print("  [WARN] REDACTED_SNIPPETS 为受限模式；生产推荐 STRUCTURED_ONLY")
+            print("  [WARN] REDACTED_SNIPPETS 为受限模式；建议改用 REDACTED_BODY 或 STRUCTURED_ONLY")
         if not policy.allowed_hosts:
             failures.append("security_allowlist")
     except Exception as exc:  # noqa: BLE001

@@ -1,10 +1,14 @@
 # V4.1.1 External LLM Privacy Gateway 默认配置
-# 生产推荐 STRUCTURED_ONLY；REDACTED_SNIPPETS 仅受限使用。
+# privacy_level:
+#   STRUCTURED_ONLY  只外发规则命中摘要，模型看不到正文，筛选漏报严重
+#   REDACTED_SNIPPETS 另附少量脱敏片段（受限使用）
+#   REDACTED_BODY    外发脱敏后的标题与正文；附件内容、寄件人、原文一律不外发
+# 注意：.env 中的 SECURITY_PRIVACY_LEVEL 会覆盖本文件。
 # 优先级：代码默认 < 本 YAML < ENV < CLI（CLI 由 main 覆盖）
 security:
   external_llm:
     enabled: true
-    privacy_level: STRUCTURED_ONLY
+    privacy_level: REDACTED_BODY
     allowed_hosts:
       - api.openai.com
     trusted_local_hosts:
@@ -13,7 +17,7 @@ security:
       - "::1"
     https_required: true
     allow_safe_snippets: false
-    max_payload_chars: 12000
+    max_payload_chars: 60000   # 按 UTF-8 字节计，含系统提示词
     fail_closed: true
 
   audit:

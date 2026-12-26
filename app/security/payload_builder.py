@@ -88,7 +88,8 @@ class SafePayloadBuilder:
     # ------------------------------------------------------------------
     def build_v1(self, rule: Any = None, llm: Any = None, score: Any = None,
                  governance: Any = None, unified: Any = None,
-                 known_news: Any = None, email_id: str = "", **kwargs) -> SafeLLMPayload:
+                 known_news: Any = None, email_id: str = "", redacted_email: str = "",
+                 **kwargs) -> SafeLLMPayload:
         pol = self.policy
         # 请求级假名化：默认每次 build 使用全新映射，不同邮件不得复用长期稳定映射。
         if not self._pseudonymizer_explicit:
@@ -152,6 +153,8 @@ class SafePayloadBuilder:
             "pipeline_version": "4.1.1",
             "safe_payload_schema": "SafeLLMPayload/v1",
         }
+        if pol.privacy == PrivacyLevel.REDACTED_BODY:
+            p.redacted_email = str(redacted_email or "")
         # 过滤掉任何意外 forbidden 字段
         p.ensure_safe_fields()
         return p
@@ -355,10 +358,17 @@ def build_safe_payload(purpose: str = "screening", **kwargs) -> SafeLLMPayload:
     return SafePayloadBuilder().build(purpose=purpose, **kwargs)
 
 
+def _enforce_body_policy(payload: SafeLLMPayload, policy: Optional[SecurityPolicy]) -> SafeLLMPayload:
+    """隐私等级不是 REDACTED_BODY 时，即使调用方填了正文也不外发。"""
+    if policy is None or policy.privacy != PrivacyLevel.REDACTED_BODY:
+        payload.redacted_email = ""
+    return payload
+
+
 def ensure_safe_payload(value: Any, policy: Optional[SecurityPolicy] = None) -> SafeLLMPayload:
     if isinstance(value, SafeLLMPayload):
         value.ensure_safe_fields()
-        return value
+        return _enforce_body_policy(value, policy)
     if isinstance(value, dict):
         forbidden = {k for k in value.keys() if str(k).lower() in
                      {x.lower() for x in __import__("app.security.models", fromlist=["FORBIDDEN_FIELD_NAMES"]).FORBIDDEN_FIELD_NAMES}}
@@ -366,5 +376,5 @@ def ensure_safe_payload(value: Any, policy: Optional[SecurityPolicy] = None) -> 
             from .models import PrivacyViolation
             raise PrivacyViolation("safe payload dict contains forbidden fields: " +
                                    ", ".join(sorted(map(str, forbidden))))
-        return SafeLLMPayload.from_dict(value)
+        return _enforce_body_policy(SafeLLMPayload.from_dict(value), policy)
     raise TypeError("safe payload must be SafeLLMPayload or dict")

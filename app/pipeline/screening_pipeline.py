@@ -21,7 +21,7 @@ from ..models import (AttachmentDoc, EmailDocument, FinalScore, LLMResult,
                       RuleResult, ScreeningRecord)
 from ..parsers import parse_attachment, parse_eml
 from ..parsers.attachment_parser import (PARSER_VERSION, ocr_cache_version, sha256_file)
-from ..preprocessing.normalization import Normalizer
+from ..preprocessing.normalization import Normalizer, to_simplified
 from ..rules.config_loader import RuleConfig
 from ..rules.rule_engine import RuleEngine
 from ..scoring.scorer import FinalScorer
@@ -34,6 +34,8 @@ except Exception:  # pragma: no cover
     GovernanceEngine = None
     _GOV_AVAILABLE = False
 from ..scoring.known_news_matcher import KnownNewsMatcher
+from ..security.body_redactor import redact_body
+from ..security.models import PrivacyLevel, PrivacyViolation
 from ..security.payload_builder import SafePayloadBuilder
 from ..signals.merger import SignalMerger, UnifiedFinalScorer
 from ..storage.database import Database
@@ -41,6 +43,8 @@ from ..storage.migrations import PIPELINE_VERSION
 from ..storage.repository import Repository
 
 logger = logging.getLogger(__name__)
+
+_PLACEHOLDER_RE = re.compile(r"人物\d{2}|某|\[|(?:TARGET|ORG|PERSON)_\d")
 
 TEXT_FILE_TYPES = {"pdf", "docx", "xlsx", "csv", "txt", "md", "jpg", "png"}
 
@@ -401,7 +405,10 @@ class ScreeningPipeline:
             political_score=rr.rule_score, governance_score=gov_score,
             attachments=doc.attachments, email_id=doc.email_id)
 
-        llm = self._maybe_llm(doc, rr, provisional, gov, known)
+        body_mode = self._external_body_mode()
+        llm = None
+        if not (body_mode and is_hard_noise):   # 硬噪声不外发，省费用也少暴露
+            llm = self._maybe_llm(doc, rr, provisional, gov, known)
         if llm is None:
             llm = self._fallback_llm(doc, rr)
 
@@ -447,6 +454,23 @@ class ScreeningPipeline:
                         final_priority = "C"
                         fusion_reason = f"{fusion_reason}+llm_cap_{tag.lower()}"
                     llm_flags.append(f"LLM_CAP_{tag}")
+            elif body_mode and verdict == "ACTIONABLE":
+                # 模型读过正文后可以提分；只提到待审门槛，更高级别仍须规则与证据支撑。
+                llm_flags.append("LLM_PROMOTE")
+                if final_score < 60.0:
+                    final_score, final_priority = 60.0, "B"
+                    fusion_reason = f"{fusion_reason}+llm_promote"
+            elif body_mode and verdict == "WATCH":
+                if final_score < 40.0:
+                    final_score, final_priority = 40.0, "C"
+                    fusion_reason = f"{fusion_reason}+llm_watch"
+        elif not is_hard_noise and body_mode:
+            # 应由模型读正文却没读成（断线、限流、脱敏复检不过）：规则低分不可信，
+            # 至少留在 C 级并打标记，避免线索静默沉到 D。
+            llm_flags.append("LLM_UNREAD")
+            if final_score < 40.0:
+                final_score, final_priority = 40.0, "C"
+                fusion_reason = f"{fusion_reason}+llm_unread"
         fs.final_score = final_score
         fs.priority = final_priority
         fs.governance_score = gov_score
@@ -480,6 +504,12 @@ class ScreeningPipeline:
             rec.governance_details = list(getattr(gov, "details", []) or [])
 
         rec.summary_zh = _summary_for(rec, rr, llm, fs, unified, gov)
+        if body_mode and llm.llm_status == "ok" and llm.one_sentence_summary:
+            # 规则摘要对口语来信多为空话；改用模型读正文后的概述。
+            rec.summary_zh = (f"{llm.one_sentence_summary[:160]}"
+                              f"（AI 依脱敏正文概述，综合评分{fs.final_score:.0f}/{fs.priority}级，尚待核实）")
+        elif "LLM_UNREAD" in llm_flags:
+            rec.summary_zh = "【AI 未读到本信，评分不可靠，请人工查看原文】" + rec.summary_zh
         vt = list(llm.verification_targets or [])
         if gov_cats:
             for t in verification_targets_for(gov_cats):
@@ -636,6 +666,20 @@ class ScreeningPipeline:
                          "里程到期", "里程變動", "验证码", "驗證碼", "确认邮箱", "確認郵箱",
                          "体检报告", "體檢報告", "会员积分", "會員積分", "升级提醒")
 
+    # 出现指控语气时，只凭正文用词不得判为账单/广告（假发票核销、折扣回扣正是爆料内容）。
+    _ACCUSATION_CUES = (
+        "检举", "举报", "爆料", "投诉", "陈情", "贪", "贿", "回扣", "红包", "收钱", "好处",
+        "假发票", "核销", "造假", "虚报", "浮报", "不实", "弊", "违法", "违规", "黑箱",
+        "暴增", "乱算", "被骗", "不受理", "没人管", "偷工减料", "对不起来", "差额",
+        "受害", "调走", "护航", "图利", "掩盖", "隐瞒",
+    )
+    # 群发邮件才有的版式文字；「优惠/折扣」等普通词不能单独证明是广告。
+    _BULK_MAIL_SIGNALS = (
+        "unsubscribe", "manage preferences", "view in browser", "view this email",
+        "email to a friend", "no longer wish to receive", "stop receiving", "newsletter",
+        "退订", "不再收到", "停止接收", "电子报", "广告邮件",
+    )
+
     _MARKETING_SIGNALS = (
         "unsubscribe", "manage preferences", "view in browser", "view this email",
         "email to a friend", "no longer wish to receive", "stop receiving",
@@ -669,17 +713,27 @@ class ScreeningPipeline:
             return True
         return False
 
+    def _looks_like_bill(self, hits: List[str], doc: EmailDocument) -> bool:
+        """非已知账单寄件域时，仅凭内容判断是否为账单/发票通知。"""
+        full = to_simplified(f"{doc.subject or ''} {doc.normalized_text or ''}").lower()
+        # 繁简两写是同一个词，去重后再计数
+        distinct = {to_simplified(h) for h in hits}
+        return (len(distinct) >= 2
+                and any(k in full for k in ("开具", "电子", "发票", "账单", "帐单"))
+                and not any(c in full for c in self._ACCUSATION_CUES))
+
     def _detect_noise_gate(self, doc: EmailDocument) -> tuple[bool, str, List[str]]:
         sender = (doc.sender or "").lower()
         subject = doc.subject or ""
         text = (doc.normalized_text or "").lower()
         is_personal_sender = any(d in sender for d in self._PERSONAL_SENDERS)
         tx_hits = [s for s in self._PERSONAL_SIGNALS if s.lower() in subject.lower() or s.lower() in text]
-        if (is_personal_sender and tx_hits) or (len(tx_hits) >= 2 and any(
-                k in text for k in ("开具", "開具", "电子", "電子", "发票", "發票", "账单", "帳單"))):
+        if (is_personal_sender and tx_hits) or self._looks_like_bill(tx_hits, doc):
             return True, "个人消费凭证/官方通知类事务性邮件", tx_hits[:4]
         mk_hits = [s for s in self._MARKETING_SIGNALS if s.lower() in subject.lower() or s.lower() in text]
-        # 营销/订阅特征 >= 3 无条件拦截；>= 2 且无非账单强证据附件时拦截
+        # 须有群发版式特征；在此前提下 >= 3 拦截，>= 2 且无非账单强证据附件时拦截
+        if not any(to_simplified(h) in self._BULK_MAIL_SIGNALS for h in mk_hits):
+            return False, "", []
         if len(mk_hits) >= 3 or (len(mk_hits) >= 2 and not self._has_strong_non_noise_attachment(doc)):
             return True, "营销/订阅/电子报噪声邮件", mk_hits[:5]
         return False, "", []
@@ -709,11 +763,17 @@ class ScreeningPipeline:
         logger.info("全局硬去噪降权 V4 (%s): %s (%s)", reason, doc.subject, _mask_sender(doc.sender))
 
     def _check_fast_track(self, doc: EmailDocument, rr: RuleResult, gov: Any) -> bool:
-        """防漏报安全网：强原始证据载体 + 明确监督对象 -> 保底 B 级(60)。"""
-        text = (doc.normalized_text or "").lower()
-        has_raw_ev = self._has_strong_non_noise_attachment(doc) or any(
-            t.lower() in text for t in self._RAW_EVIDENCE_TERMS
-        )
+        """防漏报安全网：强原始证据 + 明确监督对象 -> 保底 B 级(60)。
+
+        附件本身不算证据：采访邀请、履历、报价单都带附件。只有读不出文字的附件
+        （照片、扫描件）配上指控语气时，才因程序无从判断而交人工。
+        """
+        text = to_simplified(f"{doc.subject or ''} {doc.normalized_text or ''}").lower()
+        has_raw_ev = any(t.lower() in text for t in self._RAW_EVIDENCE_TERMS)
+        if not has_raw_ev:
+            unreadable = any(not (a.text or "").strip() for a in doc.attachments or [])
+            has_raw_ev = (unreadable and self._has_strong_non_noise_attachment(doc)
+                          and any(c in text for c in self._ACCUSATION_CUES))
         if not has_raw_ev:
             return False
         has_target = bool(rr.target_persons_found or rr.target_orgs_found) or any(
@@ -727,8 +787,7 @@ class ScreeningPipeline:
         text = doc.normalized_text
         is_personal_sender = any(d in sender for d in self._PERSONAL_SENDERS)
         hits = [s for s in self._PERSONAL_SIGNALS if s in subject or s in text]
-        if (is_personal_sender and hits) or (len(hits) >= 2 and any(
-                k in text for k in ("开具", "開具", "电子", "電子", "发票", "發票", "账单", "帳單"))):
+        if (is_personal_sender and hits) or self._looks_like_bill(hits, doc):
             rr.rule_score = min(rr.rule_score, 15.0)
             rr.matched_patterns = []
             rr.matched_categories = []
@@ -756,6 +815,23 @@ class ScreeningPipeline:
         return False
 
     # ------------------------------------------------------------------
+    def _external_body_mode(self) -> bool:
+        """外部模型且隐私等级为 REDACTED_BODY：模型可读脱敏正文。"""
+        client = self.llm_screener.client
+        return bool(self.allow_llm and self.llm_screener.mode == "api"
+                    and client is not None and getattr(client, "is_external", False)
+                    and getattr(getattr(client, "policy", None), "privacy", None)
+                    == PrivacyLevel.REDACTED_BODY)
+
+    @staticmethod
+    def _redacted_email(doc: EmailDocument) -> str:
+        """标题+正文脱敏；附件只说明类型与数量，内容和文件名都不外发。"""
+        body = redact_body(f"{doc.subject or ''}\n{doc.body_text or ''}", sender=doc.sender or "")
+        types = [str(a.file_type or "unknown") for a in doc.attachments or []]
+        if types:
+            body += f" [附件{len(types)}个：{'、'.join(types[:10])}；内容未提供]"
+        return body
+
     def _maybe_llm(self, doc: EmailDocument, rr: RuleResult, unified=None,
                    governance=None, known_news=None) -> Optional[LLMResult]:
         """LLM 触发语义：
@@ -770,7 +846,11 @@ class ScreeningPipeline:
         """
         trigger = False
         reason = ""
-        if rr.rule_score >= self.llm_trigger_score:
+        if self._external_body_mode():
+            # 规则只认固定措辞，不能由它决定哪些信值得模型读。
+            trigger = True
+            reason = "redacted_body:全部非噪声邮件"
+        elif rr.rule_score >= self.llm_trigger_score:
             trigger = True
             reason = f"rule_score={rr.rule_score}>={self.llm_trigger_score}"
         elif self.rule_trigger_extra:
@@ -793,10 +873,24 @@ class ScreeningPipeline:
                 and getattr(self.llm_screener.client, "is_external", False):
             from ..security.payload_builder import SafePayloadBuilder
             policy = getattr(self.llm_screener.client, "policy", None)
+            redacted_email = ""
+            if self._external_body_mode():
+                try:
+                    redacted_email = self._redacted_email(doc)
+                except PrivacyViolation as exc:
+                    logger.warning("脱敏复检未通过，正文不外发: %s (%s)", doc.email_id, exc)
+                    return LLMResult(llm_status="blocked", relevant=False)
             safe = SafePayloadBuilder(policy=policy).build_v1(
                 rule=rr, llm=None, score=None, governance=governance,
-                unified=unified, known_news=known_news, email_id=doc.email_id)
-            return self.llm_screener.screen_safe(safe, rr)
+                unified=unified, known_news=known_news, email_id=doc.email_id,
+                redacted_email=redacted_email)
+            out = self.llm_screener.screen_safe(safe, rr)
+            if redacted_email:
+                # 模型只见过代号；剔除后，摘要与评分改用本地识别的真实人名、机构。
+                for field_name in ("target_persons", "target_organizations"):
+                    setattr(out, field_name, [x for x in getattr(out, field_name) or []
+                                              if not _PLACEHOLDER_RE.search(str(x))])
+            return out
         return self.llm_screener.screen(doc.combined_text, doc.subject, doc.sender, rr)
 
     def _fallback_llm(self, doc: EmailDocument, rr: RuleResult) -> LLMResult:

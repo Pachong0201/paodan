@@ -14,7 +14,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 9
-PIPELINE_VERSION = "4.1.1"
+PIPELINE_VERSION = "4.2.0"
 
 
 def _now() -> str:
