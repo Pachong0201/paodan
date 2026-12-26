@@ -18,12 +18,13 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..dashboard.privacy import dashboard_safe_text
 from ..dashboard.view_models import PRIORITY_RANK, TRACK_LABELS
+from ..rules.negative_engine import PARTY_TERMS
 
 _CLEAN_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9]+")
 _TOPIC_WORD_RE = re.compile(r"[\u4e00-\u9fff]{2,6}|[A-Za-z0-9_-]{3,16}")
 _GENERIC_STOP = {
     "爆料", "检举", "陈情", "投诉", "反映", "求助", "请协助", "编辑", "您好", "你好",
-    "民进党", "政府", "台湾", "新闻", "媒体", "附件", "照片", "资料", "说明", "问题",
+    *PARTY_TERMS, "政府", "台湾", "新闻", "媒体", "附件", "照片", "资料", "说明", "问题",
 }
 
 

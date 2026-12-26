@@ -40,11 +40,11 @@ def _make_stub_pipeline(llm_result: LLMResult) -> ScreeningPipeline:
 def test_schema_accepts_verdict_and_target_type():
     payload = _base_payload()
     payload["verdict"] = "RUMOR"
-    payload["supervision_target_type"] = "DPP_FIGURE"
+    payload["supervision_target_type"] = "POLITICAL_FIGURE"
     ok, cleaned, errs = validate_result(payload)
     assert ok, errs
     assert cleaned["verdict"] == "RUMOR"
-    assert cleaned["supervision_target_type"] == "DPP_FIGURE"
+    assert cleaned["supervision_target_type"] == "POLITICAL_FIGURE"
 
 
 def test_schema_rejects_invalid_verdict_enum():
@@ -67,7 +67,7 @@ def test_schema_backwards_compatible_without_verdict():
 
 def test_llm_rumor_verdict_caps_non_fast_track_at_c():
     llm = LLMResult(llm_status="ok", relevant=True, verdict="RUMOR",
-                    supervision_target_type="DPP_FIGURE", categories=["A03"])
+                    supervision_target_type="POLITICAL_FIGURE", categories=["A03"])
     pipe = _make_stub_pipeline(llm)
     doc = EmailDocument(
         email_id="test_llm_rumor_01",

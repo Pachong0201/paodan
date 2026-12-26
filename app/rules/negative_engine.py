@@ -18,6 +18,8 @@ VAGUE_ACCUSATION = {
     "贪污", "貪汙", "贪腐", "弊案", "黑金", "性騷", "性騷擾", "性骚扰", "圖利", "图利",
     "包庇", "官商勾結", "官商勾结", "不法",
 }
+# 各政党一视同仁：任何规则需要「政党」词时都用这份清单，不得单列某一党。
+PARTY_TERMS = ("民进党", "民主进步党", "国民党", "民众党", "时代力量", "基进党", "亲民党", "绿党", "社民党", "无党籍")
 # N08/N05：旧闻转发信号
 OLD_NEWS_SIGNALS = ["去年", "先前", "当时", "當年", "旧闻", "舊聞", "过去", "過去",
                     "早在", "曾報導", "曾报道", "當時報導", "當時报道"]
@@ -153,7 +155,7 @@ class NegativeEngine:
         # N07: 敏感词但对象非目标政治人物（近似：无角色词/无政党词上下文且敏感词在私人领域）
         if nid.get("N07"):
             # normalized_text 为简体域；简体词表判定
-            target_markers = ["民进党", "民进党", "民主进步党", "国民党", "立委", "议员", "市长", "县长",
+            target_markers = [*PARTY_TERMS, "立委", "议员", "市长", "县长",
                               "主委", "局长", "处长", "议长", "镇长", "乡长", "代表会", "民代",
                               "政治人物", "候选人", "党籍", "委员", "党部"]
             has_target_marker = any(m in normalized_text for m in target_markers)
@@ -203,7 +205,7 @@ class NegativeEngine:
                            "instantly", "receive this email", "不再收到", "停止接收", "manage preferences",
                            "阅读全文", "read more", "view this email", "这是广告邮件"]
             promo_hits = [w for w in promo_terms if w.lower() in normalized_text]
-            target_markers = ["民进党", "国民党", "议员", "市长", "县长", "立委", "主委", "政治人物",
+            target_markers = [*PARTY_TERMS, "议员", "市长", "县长", "立委", "主委", "政治人物",
                               "候选人", "党部", "官员", "局长", "处长", "市府", "县府", "公职",
                               "检举", "檢舉", "爆料", "申诉", "申訴", "内线", "內線", "吹哨"]
             has_target = any(m in normalized_text for m in target_markers)

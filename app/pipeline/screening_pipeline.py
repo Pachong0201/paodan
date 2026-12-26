@@ -23,6 +23,7 @@ from ..parsers import parse_attachment, parse_eml
 from ..parsers.attachment_parser import (PARSER_VERSION, ocr_cache_version, sha256_file)
 from ..preprocessing.normalization import Normalizer, to_simplified
 from ..rules.config_loader import RuleConfig
+from ..rules.negative_engine import PARTY_TERMS
 from ..rules.rule_engine import RuleEngine
 from ..scoring.scorer import FinalScorer
 try:
@@ -697,7 +698,7 @@ class ScreeningPipeline:
         "未公开", "错误码", "三联单", "对价", "汇款纪录",
     )
     _SUPERVISION_TARGETS = (
-        "民进党", "民主进步党", "立委", "议员", "市长", "县长", "局长", "处长",
+        *PARTY_TERMS, "立委", "议员", "市长", "县长", "局长", "处长",
         "主委", "政务官", "党部", "行政院", "立法院", "监察院", "部会",
         "市府", "县府", "公股", "标案", "采购", "政府补助", "预算",
     )

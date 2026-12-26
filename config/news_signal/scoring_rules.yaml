@@ -6,7 +6,7 @@ dimensions:
   target_relevance:
     max: 15
     rules:
-    - desc: 明确民进党/台当局目标人物或机构
+    - desc: 明确的公职人员、政党人物或公权力机构（不分党派）
       score: 10
     - desc: 高层、重要民代、首长、公股事业高管
       additional: 5
